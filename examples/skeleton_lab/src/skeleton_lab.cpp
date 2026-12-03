@@ -67,36 +67,46 @@ namespace lab
 
         if (!m_playbackStarted)
         {
-            AIKO_ASSERT(m_model.animationCount() > 0, "FBX has no animation clips");
 
-            const std::string_view clipName = m_model.animationName(0);
+            if constexpr (false)
+            {
 
-            AIKO_ASSERT(m_model.playAnimation(clipName), "Failed to select animation by name");
+                AIKO_ASSERT(m_model.animationCount() > 0, "FBX has no animation clips");
 
-            m_externalPose = m_modelB.createBindPose();
+                const std::string_view clipName = m_model.animationName(0);
+
+                AIKO_ASSERT(m_model.playAnimation(clipName), "Failed to select animation by name");
+
+                m_externalPose = m_modelB.createBindPose();
+            }
+
+            AIKO_ASSERT(m_model.setMorphWeight("jawOpen", 0.75f), "jawOpen morph target not found");
+            AIKO_ASSERT(m_model.morphWeight("jawOpen") == 0.75f, "Incorrect jawOpen weight");
 
             m_playbackStarted = true;
         }
 
-        const float dt = getDeltaTime();
+        if constexpr (false)
+        {
+            const float dt = getDeltaTime();
 
-        // Character A: imported FBX animation.
-        m_model.updateAnimation(dt);
+            // Character A: imported FBX animation.
+            m_model.updateAnimation(dt);
 
-        // Character B: external pose input simulation.
-        m_externalPoseTime += dt;
+            // Character B: external pose input simulation.
+            m_externalPoseTime += dt;
 
-        const auto arm = m_modelB.findJointIndex("LeftArm");
+            const auto arm = m_modelB.findJointIndex("LeftArm");
 
-        AIKO_ASSERT(arm.has_value(), "LeftArm not found");
+            AIKO_ASSERT(arm.has_value(), "LeftArm not found");
 
-        const float angle = std::sin(m_externalPoseTime * 2.0f) * 0.7f;
+            const float angle = std::sin(m_externalPoseTime * 2.0f) * 0.7f;
 
-        m_externalPose.localTransforms[*arm] = aiko::math::rotate(m_modelB.joints()[*arm].localBindTransform, angle, {0.0f, 0.0f, 1.0f});
+            m_externalPose.localTransforms[*arm] = aiko::math::rotate(m_modelB.joints()[*arm].localBindTransform, angle, {1.0f, 0.0f, 1.0f});
 
-        AIKO_ASSERT(m_modelB.setPose(m_externalPose), "Failed to apply external skeleton pose");
+            AIKO_ASSERT(m_modelB.setPose(m_externalPose), "Failed to apply external skeleton pose");
+        }
     }
-
 
     void SkeletonLab::render()
     {
@@ -107,11 +117,11 @@ namespace lab
 
         aiko::Transform left;
         left.position = {-0.55f, 0.0f, 0.0f};
-        left.scale = {0.0075f};
+        left.scale = {1.0f};
 
         aiko::Transform right;
         right.position = {0.55f, 0.0f, 0.0f};
-        right.scale = {0.0075f};
+        right.scale = {1.0f};
 
         renderer().drawModel(left, m_model);
         renderer().drawModel(right, m_modelB);
