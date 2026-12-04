@@ -1,5 +1,6 @@
 #pragma once
 
+#include "editor/road_editor.h"
 #include "road/road_network.h"
 #include "road/road_renderer.h"
 
@@ -14,10 +15,12 @@ namespace ts
     {
     protected:
         virtual void init() override;
+        virtual void update() override;
         virtual void render() override;
     private:
 
         RoadNetwork m_network;
+        RoadEditor m_editor;
 
     };
 

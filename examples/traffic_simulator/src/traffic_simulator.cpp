@@ -30,9 +30,16 @@ namespace ts
 
     }
 
+    void TrafficSimulator::update()
+    {
+        m_editor.update();
+    }
+
     void TrafficSimulator::render()
     {
-        RoadRenderer::render(renderer(), m_network);
+        m_editor.render(renderer());
+        RoadRenderer::render(renderer(), m_network, m_editor.settings().renderSettings);
+        m_editor.renderImgui();
     }
 
 }

@@ -30,7 +30,7 @@ namespace ts
         aiko::vec3 toRenderPosition(aiko::vec2 position, float depth) { return {position.x, position.y, depth}; }
     }
 
-    void RoadRenderer::render(aiko::RenderContext& ctx, const RoadNetwork& network)
+    void RoadRenderer::render(aiko::RenderContext& ctx, const RoadNetwork& network, const RoadRenderSettings& settings)
     {
         for (const RoadSegment& segment : network.segments())
         {
@@ -49,11 +49,20 @@ namespace ts
             }
 
             renderSurface(ctx, *geometry);
-            renderLaneMarkings(ctx, *geometry, segment.profile);
-            renderDirectionArrows(ctx, *geometry, segment.profile);
+            if (settings.showLaneMarkings)
+            {
+                renderLaneMarkings(ctx, *geometry, segment.profile);
+            }
+            if (settings.showDirectionArrows)
+            {
+                renderDirectionArrows(ctx, *geometry, segment.profile);
+            }
         }
 
-        renderNodes(ctx, network);
+        if (settings.showNodes)
+        {
+            renderNodes(ctx, network);
+        }
     }
 
     void RoadRenderer::renderSurface(aiko::RenderContext& ctx, const RoadGeometry& geometry)

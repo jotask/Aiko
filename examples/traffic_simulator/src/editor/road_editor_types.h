@@ -1,0 +1,15 @@
+#pragma once
+
+#include <cstdint>
+
+namespace ts
+{
+
+    enum class RoadEditorMode
+    {
+        Select,
+        CreateRoad,
+        Delete,
+    };
+
+}
