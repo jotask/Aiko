@@ -24,11 +24,19 @@ namespace ts
         {
             m_receivers.push_back({.endpoint = {m_nextId++, lane, std::clamp(fraction, 0.0f, 1.0f), true}});
         }
-        void networkChanged(const LaneNetwork& network, VehicleSystem& vehicles)
+        void networkChanged(const LaneNetwork& previous, const LaneNetwork& network,
+                            VehicleSystem& vehicles, std::span<const RoadSplitResult> splits)
         {
-            vehicles.clear();
+            for (auto& s : m_spawners)
+                remapEndpointAfterSplit(s.endpoint, previous, network, splits);
+            for (auto& r : m_receivers)
+                remapEndpointAfterSplit(r.endpoint, previous, network, splits);
             m_graph.rebuild(network);
-            for (auto& s : m_spawners) s.elapsed = 0.0f;
+            vehicles.networkChanged(previous, network, m_graph, [&](TrafficEndpointId id) -> const TrafficEndpoint*
+            {
+                for (const auto& r : m_receivers) if (r.endpoint.id == id) return &r.endpoint;
+                return nullptr;
+            });
         }
         void received(TrafficEndpointId id)
         {

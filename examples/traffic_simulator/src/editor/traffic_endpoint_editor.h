@@ -169,7 +169,7 @@ namespace ts
                         if (!network.getLane(r.endpoint.lane)) ImGui::TextUnformatted("Lane unavailable");
                         bool changed = ImGui::Checkbox("Enabled",&r.endpoint.enabled);
                         changed |= ImGui::SliderFloat("Position",&r.endpoint.fraction,0.0f,1.0f,"%.2f");
-                        if (changed) vehicles.clear(); // trip destinations are immutable while driving
+                        if (changed) vehicles.cancelForReceiver(r.endpoint.id); // only affected trips
                         ImGui::Text("Received: %llu",static_cast<unsigned long long>(r.received));
                         remove = ImGui::Button("Remove");
                         ImGui::TreePop();
@@ -178,7 +178,7 @@ namespace ts
                     if (remove)
                     {
                         for (auto& s : spawners) if (s.destination == r.endpoint.id) s.destination = 0;
-                        vehicles.clear();
+                        vehicles.cancelForReceiver(r.endpoint.id);
                         receivers.erase(receivers.begin()+i);
                     }
                     else ++i;

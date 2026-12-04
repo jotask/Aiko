@@ -3,6 +3,7 @@
 #include "vehicle.h"
 #include "intelligent_driver_model.h"
 #include "navigation/lane_sampler.h"
+#include "navigation/network_edit_reconciliation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -26,6 +27,93 @@ namespace ts
         {
             m_cancelled += m_vehicles.size();
             m_vehicles.clear();
+            m_reservations.clear();
+        }
+
+        // Reconcile before publishing the replacement lane network. Retain the
+        // current path only when its geometry is unchanged; do not teleport cars.
+        template<class ReceiverLookup>
+        void networkChanged(const LaneNetwork& previous, const LaneNetwork& next,
+                            const LaneGraph& graph, ReceiverLookup&& receiverLookup)
+        {
+            const auto oldSize = m_vehicles.size();
+            std::erase_if(m_vehicles, [&](Vehicle& v)
+            {
+                auto& trip = v.trip;
+                auto& route = trip.route;
+                const auto* receiver = receiverLookup(v.receiver);
+                if (!receiver || !receiver->enabled || v.laneIndex >= route.lanes.size()) return true;
+                const auto* destination = next.getLane(receiver->lane);
+                if (!destination) return true;
+                const float end = std::clamp(receiver->fraction, 0.0f, 1.0f) * destination->length;
+                const auto currentId = route.lanes[v.laneIndex];
+                const auto* current = next.getLane(currentId);
+                if (v.part == VehiclePathPart::Lane)
+                {
+                    if (!samePathGeometry(previous.getLane(currentId), current)) return true;
+                    // A rear bumper can still occupy the previous connection.
+                    if (v.laneIndex > 0 && v.distance < v.length * 0.5f + StopLineMargin)
+                    {
+                        const auto& prior = route.connections[v.laneIndex-1];
+                        if (!samePathGeometry(previous.getConnection(prior), next.getConnection(prior))) return true;
+                    }
+                }
+                else
+                {
+                    if (v.laneIndex >= route.connections.size()) return true;
+                    const auto& id = route.connections[v.laneIndex];
+                    const auto* oldLink = previous.getConnection(id);
+                    const auto* newLink = next.getConnection(id);
+                    if (!samePathGeometry(oldLink, newLink) || oldLink->nodeId != newLink->nodeId) return true;
+                    if (!samePathGeometry(previous.getLane(id.to), next.getLane(id.to))) return true;
+                }
+
+                bool valid = route.lanes.back() == receiver->lane;
+                for (std::size_t i = v.laneIndex; valid && i < route.lanes.size(); ++i)
+                {
+                    if (!next.getLane(route.lanes[i])) valid = false;
+                    if (i < route.connections.size() && !next.getConnection(route.connections[i])) valid = false;
+                }
+                if (v.part == VehiclePathPart::Lane && v.laneIndex + 1 == route.lanes.size() && end < v.distance)
+                    valid = false;
+                if (valid)
+                {
+                    trip.endDistance = end;
+                    return false;
+                }
+
+                // Reroute from the occupied lane; if on a connection, finish it
+                // first and reroute from its outgoing lane. Retain the prefix so
+                // existing junction rear-clearance tracking remains intact.
+                const bool onConnection = v.part == VehiclePathPart::Connection;
+                const std::size_t startIndex = v.laneIndex + (onConnection ? 1 : 0);
+                if (startIndex >= route.lanes.size()) return true;
+                const auto* start = next.getLane(route.lanes[startIndex]);
+                if (!start || start->length <= 0.0f) return true;
+                const float fraction = onConnection ? 0.0f : v.distance / start->length;
+                TrafficEndpoint origin{0, start->id, fraction, true};
+                auto replacement = findTrafficRoute(graph, next, origin, *receiver);
+                if (!replacement) return true;
+                route.lanes.resize(startIndex);
+                route.connections.resize(startIndex);
+                route.lanes.insert(route.lanes.end(), replacement->route.lanes.begin(), replacement->route.lanes.end());
+                route.connections.insert(route.connections.end(), replacement->route.connections.begin(), replacement->route.connections.end());
+                trip.endDistance = replacement->endDistance;
+                // The original trip's historic start is no longer meaningful
+                // after rerouting; length is the remaining planned distance.
+                route.length = replacement->route.length;
+                if (onConnection)
+                    route.length += next.getConnection(route.connections[v.laneIndex])->length - v.distance;
+                return false;
+            });
+            m_cancelled += oldSize - m_vehicles.size();
+            // Recompute grants from surviving occupants on the next tick.
+            m_reservations.clear();
+        }
+
+        void cancelForReceiver(TrafficEndpointId id)
+        {
+            m_cancelled += std::erase_if(m_vehicles, [id](const Vehicle& v) { return v.receiver == id; });
             m_reservations.clear();
         }
 

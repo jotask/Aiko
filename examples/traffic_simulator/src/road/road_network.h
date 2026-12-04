@@ -57,6 +57,8 @@ namespace ts
         std::optional<RoadSplitResult> splitSegment(SegmentId id, float t);
 
         void clear();
+        std::span<const RoadSplitResult> pendingSplits() const { return m_pendingSplits; }
+        void clearPendingSplits() { m_pendingSplits.clear(); }
         bool setJunctionCornerRadius(float radius);
         [[nodiscard]] float junctionCornerRadius() const
         {
@@ -71,6 +73,7 @@ namespace ts
         static bool isValidPosition(aiko::vec2 position);
         static bool isValidSegmentLength(aiko::vec2 start, aiko::vec2 end);
 
+        std::vector<RoadSplitResult> m_pendingSplits;
         std::vector<RoadNode> m_nodes;
         std::vector<RoadSegment> m_segments;
 

@@ -387,7 +387,9 @@ namespace ts
         ++m_nextNodeId;
         m_nextSegmentId += 2;
         ++m_revision;
-        return RoadSplitResult{.originalId = id, .firstId = firstId, .secondId = secondId, .startId = old.startId, .endId = old.endId, .nodeId = node};
+        const RoadSplitResult result{.originalId = id, .firstId = firstId, .secondId = secondId, .startId = old.startId, .endId = old.endId, .nodeId = node};
+        m_pendingSplits.push_back(result);
+        return result;
     }
 
     bool RoadNetwork::removeSegment(SegmentId id)
@@ -417,6 +419,7 @@ namespace ts
         ++m_revision;
         m_nodes.clear();
         m_segments.clear();
+        m_pendingSplits.clear();
     }
 
     bool RoadNetwork::isValidPosition(aiko::vec2 position)

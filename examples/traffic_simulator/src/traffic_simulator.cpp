@@ -84,12 +84,14 @@ namespace ts
 
         if (lanesDirty)
         {
-            m_laneNetwork = LaneNetworkBuilder::build(m_layout, settings.laneConnectionSettings, m_trafficManager);
+            auto nextLaneNetwork = LaneNetworkBuilder::build(m_layout, settings.laneConnectionSettings, m_trafficManager);
             // Building initializes previously unseen junctions, which changes the manager revision.
             m_builtTrafficRevision    = m_trafficManager.revision();
             m_builtConnectionSettings = settings.laneConnectionSettings;
             ++m_laneBuildCount;
-            m_demand.networkChanged(m_laneNetwork, m_vehicles);
+            m_demand.networkChanged(m_laneNetwork, nextLaneNetwork, m_vehicles, m_network.pendingSplits());
+            m_laneNetwork = std::move(nextLaneNetwork);
+            m_network.clearPendingSplits();
             m_routeInspector.networkChanged(m_laneNetwork);
         }
 
