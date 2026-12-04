@@ -3,6 +3,7 @@
 #include "road/road_profile.h"
 #include "road/road_render_settings.h"
 #include "road_editor_types.h"
+#include "road/road_curve.h"
 
 namespace ts
 {
@@ -36,6 +37,12 @@ namespace ts
         bool zoomToCursor = true;
 
         float segmentPickTolerancePixels = 5.0f;
+
+        RoadCurveType constructionCurveType = RoadCurveType::Straight;
+        float curveBend = 5.0f;
+        float junctionCornerRadius = 3.0f;
+        bool showCurveHandles = true;
+        float controlHandlePickRadiusPixels = 12.0f;
     };
 
 }

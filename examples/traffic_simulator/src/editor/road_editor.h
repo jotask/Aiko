@@ -3,6 +3,7 @@
 #include "road/road_network.h"
 #include "road_construction_point.h"
 #include "road_editor_settings.h"
+#include "road/road_layout.h"
 
 #include <cstdint>
 #include <optional>
@@ -19,8 +20,8 @@ namespace ts
     class RoadEditor
     {
     public:
-        void update(const aiko::InputContext& input, RoadNetwork& network, aiko::Camera& camera, aiko::ivec2 viewportSize);
-        void render(aiko::RenderContext& ctx, const RoadNetwork& network);
+        void update(const aiko::InputContext& input, RoadNetwork& network, const RoadLayout& layout, aiko::Camera& camera, aiko::ivec2 viewportSize);
+        void render(aiko::RenderContext& ctx, const RoadNetwork& network, const RoadLayout& layout);
         void renderGrid(aiko::RenderContext& ctx) const;
         void renderImgui(RoadNetwork& network);
         const RoadEditorSettings& settings() const { return m_settings; }
@@ -43,10 +44,14 @@ namespace ts
 
         bool updateCamera(const aiko::InputContext& input, aiko::Camera& camera, aiko::ivec2 viewportSize);
         void updateDeletion(const aiko::InputContext& input, RoadNetwork& network);
-        SegmentId findHoveredSegment(const RoadNetwork& network, aiko::vec2 mouseScreenPosition, const aiko::Camera& camera, aiko::ivec2 viewportSize) const;
-        void renderDeletionPreview(aiko::RenderContext& ctx, const RoadNetwork& network) const;
+        SegmentId findHoveredSegment(const RoadNetwork& network, const RoadLayout& layout, aiko::vec2 mouseScreenPosition, const aiko::Camera& camera, aiko::ivec2 viewportSize) const;
+        void renderDeletionPreview(aiko::RenderContext& ctx, const RoadLayout& layout) const;
         static float distanceToSegmentSquared(aiko::vec2 position, aiko::vec2 start, aiko::vec2 end);
         void clearNetwork(RoadNetwork& network);
+
+        RoadCurve makeConstructionCurve(aiko::vec2 start, aiko::vec2 end) const;
+        bool updateCurveHandles(const aiko::InputContext& input, RoadNetwork& network, const aiko::Camera& camera, aiko::ivec2 viewportSize, aiko::vec2 mouseScreenPosition);
+        void renderCurveHandles(aiko::RenderContext& ctx, const RoadNetwork& network) const;
 
         RoadEditorSettings m_settings;
 
@@ -66,6 +71,16 @@ namespace ts
 
         aiko::vec2 m_previousMouseScreenPosition = {0.0f};
         bool m_isPanning = false;
+
+        enum class CurveHandle
+        {
+            None,
+            Start,
+            End
+        };
+        SegmentId m_selectedSegmentId = InvalidSegmentId;
+        CurveHandle m_draggedHandle = CurveHandle::None;
+        aiko::vec2 m_handleDragOffset = {0.0f};
     };
 
 }

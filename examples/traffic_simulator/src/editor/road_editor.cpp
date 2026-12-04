@@ -1,108 +1,139 @@
 #include "road_editor.h"
 
 #include "road/road_geometry_builder.h"
+#include "road/road_renderer.h"
 
-#include <layers/contexts/render_context.h>
 #include <layers/contexts/input_context.h>
+#include <layers/contexts/render_context.h>
 #include <models/camera.h>
 
-#include <imgui.h>
-
-#include <limits>
 #include <algorithm>
 #include <cmath>
+#include <imgui.h>
+#include <limits>
 
 namespace ts
 {
 
-    void RoadEditor::update(const aiko::InputContext& input, RoadNetwork& network, aiko::Camera& camera, aiko::ivec2 viewportSize)
+    void RoadEditor::update(
+    const aiko::InputContext& input,
+    RoadNetwork& network,
+    const RoadLayout& layout,
+    aiko::Camera& camera,
+    aiko::ivec2 viewportSize)
+{
+    m_mouseWorldValid = false;
+    m_hoveredNodeId = InvalidNodeId;
+    m_hoveredSegmentId = InvalidSegmentId;
+
+    const auto resetDrag = [this]()
     {
-        m_mouseWorldValid = false;
-        m_hoveredNodeId = InvalidNodeId;
-        m_hoveredSegmentId = InvalidSegmentId;
+        m_draggedNodeId = InvalidNodeId;
+        m_isDragging = false;
+        m_draggedHandle = CurveHandle::None;
+    };
 
-        const auto resetDrag = [this]()
-        {
-            m_draggedNodeId = InvalidNodeId;
-            m_isDragging = false;
-        };
-
-        if (m_settings.mode != RoadEditorMode::CreateRoad)
-        {
-            cancelConstruction();
-        }
-
-        if (m_settings.mode != RoadEditorMode::Select)
-        {
-            resetDrag();
-        }
-
-        if (viewportSize.x <= 0 || viewportSize.y <= 0 || !std::isfinite(camera.position.z) || camera.position.z <= 0.0f)
-        {
-            resetDrag();
-            m_isPanning = false;
-            m_constructionEnd.reset();
-            return;
-        }
-
-        if (ImGui::GetIO().WantCaptureMouse)
-        {
-            resetDrag();
-            m_isPanning = false;
-            m_constructionEnd.reset();
-            return;
-        }
-
-        const bool cameraInteraction = updateCamera(input, camera, viewportSize);
-
-        const aiko::vec2 mouseScreenPosition = input.getMouseFramebufferPosition();
-
-        m_mouseWorldPosition = screenToWorld(mouseScreenPosition, viewportSize, camera);
-
-        m_mouseWorldValid = aiko::math::isfinite(m_mouseWorldPosition);
-
-        if (!m_mouseWorldValid)
-        {
-            resetDrag();
-            m_constructionEnd.reset();
-            return;
-        }
-
-        if (cameraInteraction)
-        {
-            resetDrag();
-            m_constructionEnd.reset();
-            return;
-        }
-
-        m_hoveredNodeId = findHoveredNode(network, mouseScreenPosition, camera, viewportSize);
-
-        switch (m_settings.mode)
-        {
-            case RoadEditorMode::Select:
-            {
-                updateSelection(input, network, mouseScreenPosition);
-                break;
-            }
-
-            case RoadEditorMode::CreateRoad:
-            {
-                updateConstruction(input, network);
-                break;
-            }
-
-            case RoadEditorMode::Delete:
-            {
-                if (m_hoveredNodeId == InvalidNodeId)
-                {
-                    m_hoveredSegmentId = findHoveredSegment(network, mouseScreenPosition, camera, viewportSize);
-                }
-
-                updateDeletion(input, network);
-                break;
-            }
-        }
+    if (network.getSegment(m_selectedSegmentId) == nullptr)
+    {
+        m_selectedSegmentId = InvalidSegmentId;
+        m_draggedHandle = CurveHandle::None;
     }
+
+    if (m_settings.mode != RoadEditorMode::CreateRoad)
+    {
+        cancelConstruction();
+    }
+
+    if (m_settings.mode != RoadEditorMode::Select)
+    {
+        resetDrag();
+    }
+
+    if (viewportSize.x <= 0 ||
+        viewportSize.y <= 0 ||
+        !std::isfinite(camera.position.z) ||
+        camera.position.z <= 0.0f)
+    {
+        resetDrag();
+        m_isPanning = false;
+        m_constructionEnd.reset();
+        return;
+    }
+
+    if (ImGui::GetIO().WantCaptureMouse)
+    {
+        resetDrag();
+        m_isPanning = false;
+        m_constructionEnd.reset();
+        return;
+    }
+
+    const bool cameraInteraction =
+        updateCamera(input, camera, viewportSize);
+
+    const aiko::vec2 mouseScreenPosition =
+        input.getMouseFramebufferPosition();
+
+    m_mouseWorldPosition = screenToWorld(
+        mouseScreenPosition,
+        viewportSize,
+        camera);
+
+    m_mouseWorldValid =
+        aiko::math::isfinite(m_mouseWorldPosition);
+
+    if (!m_mouseWorldValid || cameraInteraction)
+    {
+        resetDrag();
+        m_constructionEnd.reset();
+        return;
+    }
+
+    // Curve handles take priority over node selection.
+    if (m_settings.mode == RoadEditorMode::Select &&
+        updateCurveHandles(
+            input,
+            network,
+            camera,
+            viewportSize,
+            mouseScreenPosition))
+    {
+        return;
+    }
+
+    m_hoveredNodeId = findHoveredNode(
+        network,
+        mouseScreenPosition,
+        camera,
+        viewportSize);
+
+    if (m_hoveredNodeId == InvalidNodeId &&
+        m_settings.mode != RoadEditorMode::CreateRoad)
+    {
+        m_hoveredSegmentId = findHoveredSegment(
+            network,
+            layout,
+            mouseScreenPosition,
+            camera,
+            viewportSize);
+    }
+
+    switch (m_settings.mode)
+    {
+        case RoadEditorMode::Select:
+            updateSelection(
+                input, network, mouseScreenPosition);
+            break;
+
+        case RoadEditorMode::CreateRoad:
+            updateConstruction(input, network);
+            break;
+
+        case RoadEditorMode::Delete:
+            updateDeletion(input, network);
+            break;
+    }
+}
 
     void RoadEditor::renderImgui(RoadNetwork& network)
     {
@@ -138,8 +169,190 @@ namespace ts
             ImGui::TextDisabled("Deleting a node removes connected roads.");
         }
 
-        if (ImGui::CollapsingHeader(
-        "Network", ImGuiTreeNodeFlags_DefaultOpen))
+        if (ImGui::CollapsingHeader("Selected Road", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            const RoadSegment* segment =
+                network.getSegment(m_selectedSegmentId);
+
+            if (segment == nullptr)
+            {
+                ImGui::TextDisabled("No road selected");
+            }
+            else
+            {
+                ImGui::Text("Segment: %u", segment->id);
+
+                const RoadNode* start = network.getNode(segment->startId);
+
+                const RoadNode* end = network.getNode(segment->endId);
+
+                if (start != nullptr && end != nullptr)
+                {
+                    RoadCurve curve = segment->curve;
+
+                    bool changed = false;
+
+                    if (ImGui::RadioButton(
+                            "Straight##Selected",
+                            curve.type == RoadCurveType::Straight))
+                    {
+                        curve = {};
+                        changed = true;
+                    }
+
+                    if (ImGui::RadioButton(
+                            "Bezier##Selected",
+                            curve.type == RoadCurveType::CubicBezier) &&
+                        curve.type != RoadCurveType::CubicBezier)
+                    {
+                        const auto displacement =
+                            end->position - start->position;
+
+                        curve = {
+                            .type = RoadCurveType::CubicBezier,
+                            .startControlOffset =
+                                displacement / 3.0f,
+                            .endControlOffset =
+                                displacement / -3.0f
+                        };
+
+                        changed = true;
+                    }
+
+                    if (curve.type == RoadCurveType::CubicBezier)
+                    {
+                        float startOffset[2] = {
+                            curve.startControlOffset.x,
+                            curve.startControlOffset.y
+                        };
+
+                        float endOffset[2] = {
+                            curve.endControlOffset.x,
+                            curve.endControlOffset.y
+                        };
+
+                        if (ImGui::DragFloat2(
+                                "Start Handle",
+                                startOffset, 0.1f))
+                        {
+                            curve.startControlOffset = {
+                                startOffset[0], startOffset[1]
+                            };
+
+                            changed = true;
+                        }
+
+                        if (ImGui::DragFloat2(
+                                "End Handle",
+                                endOffset, 0.1f))
+                        {
+                            curve.endControlOffset = {
+                                endOffset[0], endOffset[1]
+                            };
+
+                            changed = true;
+                        }
+                    }
+
+                    ImGui::SeparatorText("Road Profile");
+
+                    RoadProfile profile = segment->profile;
+
+                    int forward = static_cast<int>(
+                        profile.forwardLaneCount);
+
+                    int backward = static_cast<int>(
+                        profile.backwardLaneCount);
+
+                    bool profileChanged = false;
+
+                    profileChanged |= ImGui::SliderInt(
+                        "Forward Lanes##Selected",
+                        &forward, 0, 6,
+                        "%d",
+                        ImGuiSliderFlags_AlwaysClamp);
+
+                    profileChanged |= ImGui::SliderInt(
+                        "Backward Lanes##Selected",
+                        &backward, 0, 6,
+                        "%d",
+                        ImGuiSliderFlags_AlwaysClamp);
+
+                    profileChanged |= ImGui::SliderFloat(
+                        "Lane Width##Selected",
+                        &profile.laneWidth,
+                        2.0f, 5.0f,
+                        "%.2f m",
+                        ImGuiSliderFlags_AlwaysClamp);
+
+                    profileChanged |= ImGui::SliderFloat(
+                        "Shoulder Width##Selected",
+                        &profile.shoulderWidth,
+                        0.0f, 3.0f,
+                        "%.2f m",
+                        ImGuiSliderFlags_AlwaysClamp);
+
+                    profile.forwardLaneCount =
+                        static_cast<uint32_t>(forward);
+
+                    profile.backwardLaneCount =
+                        static_cast<uint32_t>(backward);
+
+                    if (profileChanged)
+                    {
+                        if (!network.setProfile(segment->id, profile))
+                        {
+                            ImGui::TextColored(
+                                ImVec4(1.0f, 0.3f, 0.3f, 1.0f),
+                                "Invalid road profile");
+                        }
+                    }
+
+                    if (changed)
+                    {
+                        if (!network.setCurve(segment->id, curve))
+                        {
+                            ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "Invalid road curvature");
+                        }
+                    }
+
+                    const auto geometry = RoadGeometryBuilder::build(start->position, end->position, segment->profile, segment->curve);
+
+                    if (geometry)
+                    {
+                        ImGui::Text("Road Length: %.2f m", geometry->length);
+                        ImGui::Text("Road Width: %.2f m", geometry->width);
+                        ImGui::Text("Samples: %zu", geometry->samples.size());
+                    }
+                }
+            }
+        }
+
+        if (ImGui::CollapsingHeader("Road Shape", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            if (ImGui::RadioButton("Straight Road", m_settings.constructionCurveType == RoadCurveType::Straight))
+            {
+                m_settings.constructionCurveType = RoadCurveType::Straight;
+            }
+
+            if (ImGui::RadioButton("Curved Road", m_settings.constructionCurveType == RoadCurveType::CubicBezier))
+            {
+                m_settings.constructionCurveType = RoadCurveType::CubicBezier;
+            }
+
+            if (m_settings.constructionCurveType == RoadCurveType::CubicBezier)
+            {
+                ImGui::SliderFloat("Curve Bend", &m_settings.curveBend, -50.0f, 50.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+            }
+
+            ImGui::Separator();
+
+            ImGui::SliderFloat("Junction Corner Radius", &m_settings.junctionCornerRadius, 0.0f, 20.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Show Curve Handles", &m_settings.showCurveHandles);
+            ImGui::SliderFloat("Handle Pick Radius", &m_settings.controlHandlePickRadiusPixels, 4.0f, 30.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+        }
+
+        if (ImGui::CollapsingHeader("Network", ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::Text("Nodes: %zu", network.nodes().size());
             ImGui::Text("Segments: %zu", network.segments().size());
@@ -178,6 +391,7 @@ namespace ts
 
         if (ImGui::CollapsingHeader("Tools", ImGuiTreeNodeFlags_DefaultOpen))
         {
+
             if (ImGui::RadioButton("Select / Move", m_settings.mode == RoadEditorMode::Select))
             {
                 m_settings.mode = RoadEditorMode::Select;
@@ -333,6 +547,7 @@ namespace ts
     {
         if (input.isMouseButtonJustPressed(aiko::MouseButton::MOUSE_BUTTON_LEFT))
         {
+            m_selectedSegmentId = m_hoveredNodeId == InvalidNodeId ? m_hoveredSegmentId : InvalidSegmentId;
             m_selectedNodeId = m_hoveredNodeId;
             m_draggedNodeId = InvalidNodeId;
             m_isDragging = false;
@@ -377,41 +592,84 @@ namespace ts
         }
     }
 
-    void RoadEditor::render(aiko::RenderContext& ctx, const RoadNetwork& network)
+    void RoadEditor::render(
+    aiko::RenderContext& ctx,
+    const RoadNetwork& network,
+    const RoadLayout& layout)
     {
         constexpr float OverlayDepth = 0.03f;
-        constexpr uint32_t Resolution = 24;
 
-        switch (m_settings.mode)
+        if (m_settings.mode == RoadEditorMode::CreateRoad)
         {
-            case RoadEditorMode::CreateRoad:
+            if (m_settings.showRoadPreview)
             {
-                if (m_settings.showRoadPreview)
-                {
-                    renderConstructionPreview(ctx, network);
-                }
-
-                return;
+                renderConstructionPreview(ctx, network);
             }
 
-            case RoadEditorMode::Delete:
+            return;
+        }
+
+        if (m_settings.mode == RoadEditorMode::Delete)
+        {
+            renderDeletionPreview(ctx, layout);
+
+            if (const RoadNode* node =
+                    network.getNode(m_hoveredNodeId))
             {
-                renderDeletionPreview(ctx, network);
-                return;
+                ctx.drawCircle(
+                    {node->position.x,
+                     node->position.y,
+                     0.05f},
+                    {0.8f},
+                    24,
+                    aiko::RED);
             }
 
-            case RoadEditorMode::Select:
+            return;
+        }
+
+        constexpr aiko::Color SelectedSurface =
+        {0.85f, 0.70f, 0.20f, 0.15f};
+
+        for (const RoadLayoutSegment& segment : layout.segments)
+        {
+            if (segment.id == m_selectedSegmentId)
+            {
+                RoadRenderer::renderOverlay(
+                    ctx,
+                    segment.geometry,
+                    SelectedSurface,
+                    aiko::YELLOW,
+                    0.025f);
+
                 break;
+            }
         }
 
-        if (const RoadNode* hovered = network.getNode(m_hoveredNodeId))
+        renderCurveHandles(ctx, network);
+
+        if (const RoadNode* hovered =
+                network.getNode(m_hoveredNodeId))
         {
-            ctx.drawCircle({     hovered->position.x,     hovered->position.y,     OverlayDepth }, {0.65f}, Resolution, aiko::CYAN);
+            ctx.drawCircle(
+                {hovered->position.x,
+                 hovered->position.y,
+                 OverlayDepth},
+                {0.65f},
+                24,
+                aiko::CYAN);
         }
 
-        if (const RoadNode* selected = network.getNode(m_selectedNodeId))
+        if (const RoadNode* selected =
+                network.getNode(m_selectedNodeId))
         {
-            ctx.drawCircle({     selected->position.x,     selected->position.y,     OverlayDepth + 0.01f }, {0.8f}, Resolution, aiko::YELLOW);
+            ctx.drawCircle(
+                {selected->position.x,
+                 selected->position.y,
+                 OverlayDepth + 0.01f},
+                {0.8f},
+                24,
+                aiko::YELLOW);
         }
     }
 
@@ -606,7 +864,8 @@ namespace ts
             }
         }
 
-        const SegmentId segmentId = network.addSegment(startId, endId, m_settings.roadProfile);
+        const RoadCurve curve = makeConstructionCurve(start.position, end.position);
+        const SegmentId segmentId = network.addSegment(startId, endId, m_settings.roadProfile, curve);
 
         // Roll back newly created nodes if construction failed.
         if (segmentId == InvalidSegmentId)
@@ -711,7 +970,8 @@ namespace ts
             }
         }
 
-        return RoadGeometryBuilder::build(start.position, end.position, m_settings.roadProfile).has_value();
+        const RoadCurve curve = makeConstructionCurve(start.position, end.position);
+        return RoadGeometryBuilder::build(start.position, end.position, m_settings.roadProfile, curve).has_value();
     }
 
     bool RoadEditor::updateCamera(const aiko::InputContext& input, aiko::Camera& camera, aiko::ivec2 viewportSize)
@@ -805,95 +1065,120 @@ namespace ts
         }
     }
 
-    SegmentId RoadEditor::findHoveredSegment(const RoadNetwork& network, aiko::vec2 mouseScreenPosition, const aiko::Camera& camera, aiko::ivec2 viewportSize) const
+    SegmentId RoadEditor::findHoveredSegment(
+    const RoadNetwork& network,
+    const RoadLayout& layout,
+    aiko::vec2 mouseScreenPosition,
+    const aiko::Camera& camera,
+    aiko::ivec2 viewportSize) const
     {
-        SegmentId closestSegmentId = InvalidSegmentId;
+        SegmentId closestId = InvalidSegmentId;
 
-        float closestDistanceSquared = std::numeric_limits<float>::max();
+        float closestDistanceSquared =
+            std::numeric_limits<float>::max();
 
-        const float halfHeight = std::tan( aiko::math::radians(camera.getFOV()) * 0.5f ) * std::abs(camera.position.z);
-        const float pixelsPerMeter = static_cast<float>(viewportSize.y) / (2.0f * halfHeight);
+        const float halfHeight =
+            std::tan(
+                aiko::math::radians(camera.getFOV()) * 0.5f
+            ) * std::abs(camera.position.z);
 
-        for (const RoadSegment& segment : network.segments())
+        const float pixelsPerMeter =
+            static_cast<float>(viewportSize.y) /
+            (2.0f * halfHeight);
+
+        for (const RoadLayoutSegment& segment : layout.segments)
         {
-            const RoadNode* start = network.getNode(segment.startId);
-
-            const RoadNode* end = network.getNode(segment.endId);
-
-            if (start == nullptr || end == nullptr)
+            if (network.getSegment(segment.id) == nullptr)
             {
                 continue;
             }
 
-            const aiko::vec2 startScreen = worldToScreen(start->position, viewportSize, camera);
-            const aiko::vec2 endScreen = worldToScreen(end->position, viewportSize, camera);
+            const float radius =
+                segment.geometry.width * 0.5f *
+                pixelsPerMeter +
+                m_settings.segmentPickTolerancePixels;
 
-            const float distanceSquared = distanceToSegmentSquared(mouseScreenPosition, startScreen, endScreen);
-            const float pickRadius = segment.profile.totalWidth() * 0.5f * pixelsPerMeter + m_settings.segmentPickTolerancePixels;
+            const float radiusSquared = radius * radius;
 
-            if (distanceSquared <= pickRadius * pickRadius && distanceSquared < closestDistanceSquared)
+            const auto& samples = segment.geometry.samples;
+
+            for (size_t i = 1; i < samples.size(); ++i)
             {
-                closestDistanceSquared = distanceSquared;
-                closestSegmentId = segment.id;
+                const auto a = worldToScreen(
+                    samples[i - 1].position,
+                    viewportSize,
+                    camera);
+
+                const auto b = worldToScreen(
+                    samples[i].position,
+                    viewportSize,
+                    camera);
+
+                const float distanceSquared =
+                    distanceToSegmentSquared(
+                        mouseScreenPosition, a, b);
+
+                if (distanceSquared <= radiusSquared &&
+                    distanceSquared < closestDistanceSquared)
+                {
+                    closestDistanceSquared = distanceSquared;
+                    closestId = segment.id;
+                }
             }
         }
 
-        return closestSegmentId;
+        return closestId;
     }
 
-     void RoadEditor::renderDeletionPreview(aiko::RenderContext& ctx, const RoadNetwork& network) const
+    void RoadEditor::renderDeletionPreview(
+   aiko::RenderContext& ctx,
+   const RoadLayout& layout) const
     {
-        constexpr aiko::Color DeleteColor = {0.9f, 0.15f, 0.15f, 0.45f};
-        constexpr aiko::Color OutlineColor = {1.0f, 0.25f, 0.25f, 1.0f};
+        constexpr aiko::Color DeleteColor =
+        {0.9f, 0.15f, 0.15f, 0.45f};
+
+        constexpr aiko::Color OutlineColor =
+        {1.0f, 0.25f, 0.25f, 1.0f};
 
         constexpr float Depth = 0.025f;
 
-        const auto toPosition = [](aiko::vec2 point, float depth) -> aiko::vec3
+        for (const RoadLayoutSegment& segment : layout.segments)
         {
-            return {point.x, point.y, depth};
-        };
-
-        for (const RoadSegment& segment : network.segments())
-        {
-            const bool highlighted = m_hoveredNodeId != InvalidNodeId ? segment.startId == m_hoveredNodeId || segment.endId == m_hoveredNodeId : segment.id == m_hoveredSegmentId;
+            const bool highlighted =
+                m_hoveredNodeId != InvalidNodeId
+                    ? segment.startId == m_hoveredNodeId ||
+                      segment.endId == m_hoveredNodeId
+                    : segment.id == m_hoveredSegmentId;
 
             if (!highlighted)
             {
                 continue;
             }
 
-            const RoadNode* start = network.getNode(segment.startId);
-            const RoadNode* end = network.getNode(segment.endId);
-
-            if (start == nullptr || end == nullptr)
-            {
-                continue;
-            }
-
-            const auto geometry = RoadGeometryBuilder::build(start->position, end->position, segment.profile);
-
-            if (!geometry)
-            {
-                continue;
-            }
-
-            const auto sl = toPosition(geometry->startLeft, Depth);
-            const auto sr = toPosition(geometry->startRight, Depth);
-            const auto el = toPosition(geometry->endLeft, Depth);
-            const auto er = toPosition(geometry->endRight, Depth);
-
-            ctx.drawTriangle(sl, el, sr, DeleteColor);
-            ctx.drawTriangle(el, er, sr, DeleteColor);
-
-            ctx.drawLine(sl, el, OutlineColor);
-            ctx.drawLine(sr, er, OutlineColor);
-            ctx.drawLine(sl, sr, OutlineColor);
-            ctx.drawLine(el, er, OutlineColor);
+            RoadRenderer::renderOverlay(
+                ctx,
+                segment.geometry,
+                DeleteColor,
+                OutlineColor,
+                Depth);
         }
 
-        if (const RoadNode* node = network.getNode(m_hoveredNodeId))
+        for (const RoadJunctionGeometry& junction :
+             layout.junctions)
         {
-            ctx.drawCircle(toPosition(node->position, 0.05f), {0.8f}, 24, OutlineColor);
+            if (junction.nodeId != m_hoveredNodeId)
+            {
+                continue;
+            }
+
+            for (const auto& triangle : junction.triangles)
+            {
+                ctx.drawTriangle(
+                    {triangle[0].x, triangle[0].y, Depth},
+                    {triangle[1].x, triangle[1].y, Depth},
+                    {triangle[2].x, triangle[2].y, Depth},
+                    DeleteColor);
+            }
         }
     }
 
@@ -921,88 +1206,307 @@ namespace ts
         m_draggedNodeId = InvalidNodeId;
         m_hoveredSegmentId = InvalidSegmentId;
 
+        m_selectedSegmentId = InvalidSegmentId;
+        m_draggedHandle = CurveHandle::None;
+
         m_isDragging = false;
         m_isPanning = false;
 
         network.clear();
     }
 
-    void RoadEditor::renderConstructionPreview(aiko::RenderContext& ctx, const RoadNetwork& network) const
+    RoadCurve RoadEditor::makeConstructionCurve(aiko::vec2 start, aiko::vec2 end) const
     {
-        constexpr float SurfaceDepth = 0.025f;
-        constexpr float OutlineDepth = 0.026f;
-        constexpr float PointDepth = 0.05f;
-
-        constexpr float PointSize = 0.65f;
-        constexpr uint32_t PointResolution = 24;
-
-        constexpr aiko::Color ValidSurfaceColor = {0.22f, 0.60f, 0.77f, 0.25f};
-        constexpr aiko::Color ValidOutlineColor = {0.38f, 0.77f, 0.94f, 1.0f};
-        constexpr aiko::Color InvalidSurfaceColor = {0.89f, 0.34f, 0.34f, 0.35f};
-        constexpr aiko::Color InvalidOutlineColor ={0.89f, 0.34f, 0.34f, 1.0f};
-
-        const auto toRenderPosition = [](aiko::vec2 position, float depth) -> aiko::vec3
+        if (m_settings.constructionCurveType == RoadCurveType::Straight)
         {
-            return {position.x, position.y, depth};
+            return {};
+        }
+
+        const aiko::vec2 displacement = end - start;
+        const float length = aiko::math::length(displacement);
+
+        if (!std::isfinite(length) || length < MinSegmentLength)
+        {
+            return {};
+        }
+
+        const aiko::vec2 direction = displacement / length;
+        const aiko::vec2 normal = { -direction.y, direction.x };
+
+        return {
+            .type = RoadCurveType::CubicBezier,
+            .startControlOffset = displacement / 3.0f + normal * m_settings.curveBend,
+            .endControlOffset = displacement / -3.0f + normal * m_settings.curveBend
         };
+    }
 
-        // Highlight the construction start.
-        if (m_constructionStart.has_value())
+bool RoadEditor::updateCurveHandles(
+    const aiko::InputContext& input,
+    RoadNetwork& network,
+    const aiko::Camera& camera,
+    aiko::ivec2 viewportSize,
+    aiko::vec2 mouseScreenPosition)
+{
+    if (!m_settings.showCurveHandles)
+    {
+        m_draggedHandle = CurveHandle::None;
+        return false;
+    }
+
+    const RoadSegment* segment =
+        network.getSegment(m_selectedSegmentId);
+
+    if (segment == nullptr ||
+        segment->curve.type != RoadCurveType::CubicBezier)
+    {
+        m_draggedHandle = CurveHandle::None;
+        return false;
+    }
+
+    const RoadNode* start =
+        network.getNode(segment->startId);
+
+    const RoadNode* end =
+        network.getNode(segment->endId);
+
+    if (start == nullptr || end == nullptr)
+    {
+        m_draggedHandle = CurveHandle::None;
+        return false;
+    }
+
+    const aiko::vec2 startHandle =
+        start->position + segment->curve.startControlOffset;
+
+    const aiko::vec2 endHandle =
+        end->position + segment->curve.endControlOffset;
+
+    if (input.isMouseButtonJustPressed(
+            aiko::MouseButton::MOUSE_BUTTON_LEFT))
+    {
+        const float radius =
+            m_settings.controlHandlePickRadiusPixels;
+
+        const float startDistance =
+            aiko::math::distanceSquared(
+                mouseScreenPosition,
+                worldToScreen(
+                    startHandle, viewportSize, camera));
+
+        const float endDistance =
+            aiko::math::distanceSquared(
+                mouseScreenPosition,
+                worldToScreen(
+                    endHandle, viewportSize, camera));
+
+        if (startDistance <= radius * radius &&
+            startDistance <= endDistance)
         {
-            ctx.drawCircle(toRenderPosition(m_constructionStart->position, PointDepth), {PointSize}, PointResolution, aiko::YELLOW);
-        }
+            m_draggedHandle = CurveHandle::Start;
 
-        if (!m_constructionEnd.has_value())
+            m_handleDragOffset =
+                startHandle - m_mouseWorldPosition;
+        }
+        else if (endDistance <= radius * radius)
+        {
+            m_draggedHandle = CurveHandle::End;
+
+            m_handleDragOffset =
+                endHandle - m_mouseWorldPosition;
+        }
+    }
+
+    if (!input.isMouseButtonPressed(
+            aiko::MouseButton::MOUSE_BUTTON_LEFT))
+    {
+        m_draggedHandle = CurveHandle::None;
+        return false;
+    }
+
+    if (m_draggedHandle == CurveHandle::None)
+    {
+        return false;
+    }
+
+    const aiko::vec2 handlePosition =
+        m_mouseWorldPosition + m_handleDragOffset;
+
+    RoadCurve curve = segment->curve;
+
+    if (m_draggedHandle == CurveHandle::Start)
+    {
+        curve.startControlOffset =
+            handlePosition - start->position;
+    }
+    else
+    {
+        curve.endControlOffset =
+            handlePosition - end->position;
+    }
+
+    network.setCurve(segment->id, curve);
+
+    m_draggedNodeId = InvalidNodeId;
+    m_isDragging = false;
+
+    return true;
+}
+
+    void RoadEditor::renderCurveHandles(
+        aiko::RenderContext& ctx,
+        const RoadNetwork& network) const
+    {
+        if (!m_settings.showCurveHandles)
         {
             return;
         }
 
-        // Before the first click, only preview the endpoint.
-        if (!m_constructionStart.has_value())
+        const RoadSegment* segment =
+            network.getSegment(m_selectedSegmentId);
+
+        if (segment == nullptr ||
+            segment->curve.type != RoadCurveType::CubicBezier)
         {
-            ctx.drawCircle(toRenderPosition(m_constructionEnd->position, PointDepth), {PointSize}, PointResolution, ValidOutlineColor);
             return;
         }
+
+        const RoadNode* start =
+            network.getNode(segment->startId);
+
+        const RoadNode* end =
+            network.getNode(segment->endId);
+
+        if (start == nullptr || end == nullptr)
+        {
+            return;
+        }
+
+        constexpr float Depth = 0.06f;
+
+        constexpr aiko::Color HandleColor =
+        {0.30f, 0.75f, 1.0f, 1.0f};
+
+        const auto drawHandle =
+            [&](aiko::vec2 node,
+                aiko::vec2 offset,
+                bool dragged)
+            {
+                const auto control = node + offset;
+
+                const aiko::Color color =
+                    dragged ? aiko::YELLOW : HandleColor;
+
+                ctx.drawLine(
+                    {node.x, node.y, Depth},
+                    {control.x, control.y, Depth},
+                    color);
+
+                ctx.drawCircle(
+                    {control.x, control.y, Depth},
+                    {0.65f},
+                    24,
+                    color);
+            };
+
+        drawHandle(
+            start->position,
+            segment->curve.startControlOffset,
+            m_draggedHandle == CurveHandle::Start);
+
+        drawHandle(
+            end->position,
+            segment->curve.endControlOffset,
+            m_draggedHandle == CurveHandle::End);
+    }
+
+    void RoadEditor::renderConstructionPreview(
+    aiko::RenderContext& ctx,
+    const RoadNetwork& network) const
+    {
+        constexpr float Depth = 0.025f;
+
+        constexpr aiko::Color ValidSurface =
+        {0.22f, 0.60f, 0.77f, 0.25f};
+
+        constexpr aiko::Color ValidOutline =
+        {0.38f, 0.77f, 0.94f, 1.0f};
+
+        constexpr aiko::Color InvalidSurface =
+        {0.89f, 0.34f, 0.34f, 0.35f};
+
+        constexpr aiko::Color InvalidOutline =
+        {0.89f, 0.34f, 0.34f, 1.0f};
+
+        if (m_constructionStart)
+        {
+            const auto position = m_constructionStart->position;
+
+            ctx.drawCircle(
+                {position.x, position.y, 0.05f},
+                {0.65f},
+                24,
+                aiko::YELLOW);
+        }
+
+        if (!m_constructionEnd)
+        {
+            return;
+        }
+
+        const auto end = m_constructionEnd->position;
+
+        if (!m_constructionStart)
+        {
+            ctx.drawCircle(
+                {end.x, end.y, 0.05f},
+                {0.65f},
+                24,
+                ValidOutline);
+
+            return;
+        }
+
+        const auto start = m_constructionStart->position;
 
         const bool valid = isConstructionValid(network);
 
-        const aiko::Color surfaceColor = valid ? ValidSurfaceColor : InvalidSurfaceColor;
-        const aiko::Color outlineColor = valid ? ValidOutlineColor : InvalidOutlineColor;
+        const auto surfaceColor =
+            valid ? ValidSurface : InvalidSurface;
 
-        ctx.drawCircle(toRenderPosition(m_constructionEnd->position, PointDepth),{PointSize}, PointResolution, outlineColor);
+        const auto outlineColor =
+            valid ? ValidOutline : InvalidOutline;
 
-        const auto geometry = RoadGeometryBuilder::build(m_constructionStart->position, m_constructionEnd->position, m_settings.roadProfile);
+        ctx.drawCircle(
+            {end.x, end.y, 0.05f},
+            {0.65f},
+            24,
+            outlineColor);
 
-        if (!geometry.has_value())
+        const RoadCurve curve =
+            makeConstructionCurve(start, end);
+
+        const auto geometry =
+            RoadGeometryBuilder::build(
+                start,
+                end,
+                m_settings.roadProfile,
+                curve);
+
+        if (geometry)
         {
-            return;
+            RoadRenderer::renderOverlay(
+                ctx,
+                *geometry,
+                surfaceColor,
+                outlineColor,
+                Depth);
         }
-
-        // Surface.
-        ctx.drawTriangle(
-            toRenderPosition(geometry->startLeft, SurfaceDepth),
-            toRenderPosition(geometry->endLeft, SurfaceDepth),
-            toRenderPosition(geometry->startRight, SurfaceDepth),
-            surfaceColor);
-
-        ctx.drawTriangle(
-            toRenderPosition(geometry->endLeft, SurfaceDepth),
-            toRenderPosition(geometry->endRight, SurfaceDepth),
-            toRenderPosition(geometry->startRight, SurfaceDepth),
-            surfaceColor);
-
-        // Road boundaries.
-        const auto startLeft = toRenderPosition(geometry->startLeft, OutlineDepth);
-        const auto startRight = toRenderPosition(geometry->startRight, OutlineDepth);
-        const auto endLeft = toRenderPosition(geometry->endLeft, OutlineDepth);
-        const auto endRight = toRenderPosition(geometry->endRight, OutlineDepth);
-
-        ctx.drawLine(startLeft, endLeft, outlineColor);
-        ctx.drawLine(startRight, endRight, outlineColor);
-        ctx.drawLine(startLeft, startRight, outlineColor);
-        ctx.drawLine(endLeft, endRight, outlineColor);
-
-        // Centerline.
-        ctx.drawLine(toRenderPosition(geometry->start, OutlineDepth), toRenderPosition(geometry->end, OutlineDepth), outlineColor);
+        else
+        {
+            ctx.drawLine(
+                {start.x, start.y, Depth},
+                {end.x, end.y, Depth},
+                InvalidOutline);
+        }
     }
 }

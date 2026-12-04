@@ -3,6 +3,7 @@
 #include "editor/road_editor.h"
 #include "road/road_network.h"
 #include "road/road_renderer.h"
+#include "road/road_layout.h"
 
 #include <layers/layer.h>
 
@@ -22,6 +23,7 @@ namespace ts
         aiko::CameraComponent* m_camera = nullptr;
 
         RoadNetwork m_network;
+        RoadLayout m_layout;
         RoadEditor m_editor;
 
     };

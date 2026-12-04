@@ -1,7 +1,8 @@
 #pragma once
 
-#include "road_types.h"
+#include "road_curve.h"
 #include "road_profile.h"
+#include "road_types.h"
 
 namespace ts
 {
@@ -11,5 +12,6 @@ namespace ts
         NodeId startId;
         NodeId endId;
         RoadProfile profile;
+        RoadCurve curve;
     };
 }

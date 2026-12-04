@@ -19,13 +19,16 @@ namespace ts
         NodeId addNode(aiko::vec2 position);
         const RoadNode* getNode(NodeId id) const;
 
-        SegmentId addSegment(NodeId start, NodeId end, RoadProfile profile);
+        SegmentId addSegment(NodeId start, NodeId end, RoadProfile profile, const RoadCurve& curve = {});
         const RoadSegment* getSegment(SegmentId id) const;
 
         std::span<const RoadNode> nodes() const { return m_nodes; }
         std::span<const RoadSegment> segments() const { return m_segments; }
 
         bool setPosition(NodeId id, aiko::vec2 position);
+        bool setCurve(SegmentId id, const RoadCurve& curve);
+        bool setProfile(SegmentId id, const RoadProfile& profile);
+
         bool removeNode(NodeId id);
         bool removeSegment(SegmentId id);
 
@@ -34,6 +37,7 @@ namespace ts
 
         static bool isValidPosition(aiko::vec2 position);
         static bool isValidSegmentLength(aiko::vec2 start, aiko::vec2 end);
+
 
         std::vector<RoadNode> m_nodes;
         std::vector<RoadSegment> m_segments;

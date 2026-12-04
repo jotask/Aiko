@@ -1,5 +1,7 @@
 #include "road_network.h"
 
+#include "road_geometry_builder.h"
+
 #include <algorithm>
 
 namespace ts
@@ -44,7 +46,7 @@ namespace ts
         return nullptr;
     }
 
-    SegmentId RoadNetwork::addSegment(NodeId start, NodeId end, RoadProfile profile)
+    SegmentId RoadNetwork::addSegment(NodeId start, NodeId end, RoadProfile profile, const RoadCurve& curve)
     {
         if (start == end)
         {
@@ -84,11 +86,17 @@ namespace ts
             return InvalidSegmentId;
         }
 
+        if (RoadGeometryBuilder::build(startNode->position, endNode->position, profile, curve) == std::nullopt)
+        {
+            return InvalidSegmentId;
+        }
+
         m_segments.push_back({
             .id = m_nextSegmentId++,
             .startId = start,
             .endId = end,
             .profile = profile,
+            .curve = curve,
         });
         return m_segments.back().id;
     }
@@ -146,11 +154,99 @@ namespace ts
                 {
                     return false;
                 }
+
+                const RoadNode* start = getNode(segment.startId);
+                const RoadNode* end = getNode(segment.endId);
+
+                if (start == nullptr || end == nullptr)
+                {
+                    return false;
+                }
+
+                const aiko::vec2 startPosition = segment.startId == id ? position : start->position;
+                const aiko::vec2 endPosition = segment.endId == id ? position : end->position;
+
+                if (RoadGeometryBuilder::build(startPosition, endPosition,segment.profile,segment.curve) == std::nullopt)
+                {
+                    return false;
+                }
             }
             node.position = position;
             return true;
         }
         return false;
+    }
+
+    bool RoadNetwork::setCurve(SegmentId id,const RoadCurve& curve)
+    {
+        const auto it = std::find_if(
+            m_segments.begin(),
+            m_segments.end(),
+            [id](const RoadSegment& segment)
+            {
+                return segment.id == id;
+            });
+
+        if (it == m_segments.end())
+        {
+            return false;
+        }
+
+        const RoadNode* start = getNode(it->startId);
+        const RoadNode* end = getNode(it->endId);
+
+        if (start == nullptr || end == nullptr)
+        {
+            return false;
+        }
+
+        if (RoadGeometryBuilder::build(start->position, end->position, it->profile, curve) == std::nullopt)
+        {
+            return false;
+        }
+
+        it->curve = curve;
+
+        return true;
+    }
+
+    bool RoadNetwork::setProfile(
+        SegmentId id,
+        const RoadProfile& profile)
+    {
+        const auto it = std::find_if(
+            m_segments.begin(),
+            m_segments.end(),
+            [id](const RoadSegment& segment)
+            {
+                return segment.id == id;
+            });
+
+        if (it == m_segments.end())
+        {
+            return false;
+        }
+
+        const RoadNode* start = getNode(it->startId);
+        const RoadNode* end = getNode(it->endId);
+
+        if (start == nullptr || end == nullptr)
+        {
+            return false;
+        }
+
+        if (!RoadGeometryBuilder::build(
+                start->position,
+                end->position,
+                profile,
+                it->curve))
+        {
+            return false;
+        }
+
+        it->profile = profile;
+
+        return true;
     }
 
     bool RoadNetwork::removeNode(NodeId id)

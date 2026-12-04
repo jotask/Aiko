@@ -1,5 +1,7 @@
 #include "traffic_simulator.h"
 
+#include "road/road_layout_builder.h"
+
 #include "layers/contexts/render_context.h"
 #include "layers/contexts/scene_context.h"
 #include "models/mesh_factory.h"
@@ -34,14 +36,32 @@ namespace ts
 
     void TrafficSimulator::update()
     {
-        m_editor.update(input(), m_network, m_camera->getCamera(), renderer().getRenderSize());
+        m_editor.update(
+            input(),
+            m_network,
+            m_layout,
+            m_camera->getCamera(),
+            renderer().getRenderSize());
     }
 
     void TrafficSimulator::render()
     {
+        m_layout = RoadLayoutBuilder::build(
+            m_network,
+            m_editor.settings().junctionCornerRadius);
+
         m_editor.renderGrid(renderer());
-        RoadRenderer::render(renderer(), m_network, m_editor.settings().renderSettings);
-        m_editor.render(renderer(), m_network);
+
+        RoadRenderer::render(
+            renderer(),
+            m_network,
+            m_layout,
+            m_editor.settings().renderSettings);
+
+        m_editor.render(
+            renderer(),
+            m_network,
+            m_layout);
 
         m_editor.renderImgui(m_network);
     }
