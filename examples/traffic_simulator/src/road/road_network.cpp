@@ -1,4 +1,5 @@
 #include "road_network.h"
+#include <cmath>
 
 #include "road_geometry_builder.h"
 
@@ -241,6 +242,63 @@ namespace ts
         std::erase_if(m_segments, eraseIf);
         m_nodes.erase(toErase);
         return true;
+    }
+
+    std::optional<RoadSplitResult> RoadNetwork::splitSegment(SegmentId id, float t)
+    {
+        const RoadSegment* segment = getSegment(id);
+        if (segment == nullptr || !std::isfinite(t) || t <= 0.001f || t >= 0.999f)
+        {
+            return std::nullopt;
+        }
+
+        // Copy values before adding anything to the vectors.
+        const RoadSegment old = *segment;
+        const RoadNode* start = getNode(old.startId);
+        const RoadNode* end = getNode(old.endId);
+        if (start == nullptr || end == nullptr)
+        {
+            return std::nullopt;
+        }
+        const auto p0 = start->position;
+        const auto p3 = end->position;
+        const auto lerp = [t](aiko::vec2 a, aiko::vec2 b) { return a + (b - a) * t; };
+        auto position = lerp(p0, p3);
+        RoadCurve first = old.curve;
+        RoadCurve second = old.curve;
+        if (old.curve.type == RoadCurveType::CubicBezier)
+        {
+            const auto p1 = p0 + old.curve.startControlOffset;
+            const auto p2 = p3 + old.curve.endControlOffset;
+            const auto a = lerp(p0, p1);
+            const auto b = lerp(p1, p2);
+            const auto c = lerp(p2, p3);
+            const auto d = lerp(a, b);
+            const auto e = lerp(b, c);
+            position = lerp(d, e);
+            first.startControlOffset = a - p0;
+            first.endControlOffset = d - position;
+            second.startControlOffset = e - position;
+            second.endControlOffset = c - p3;
+        }
+        if (!isValidSegmentLength(p0, position) || !isValidSegmentLength(position, p3) ||
+            !RoadGeometryBuilder::build(p0, position, old.profile, first) ||
+            !RoadGeometryBuilder::build(position, p3, old.profile, second))
+        {
+            return std::nullopt;
+        }
+        const NodeId node = addNode(position);
+        if (node == InvalidNodeId) return std::nullopt;
+        const SegmentId firstId = addSegment(old.startId, node, old.profile, first);
+        const SegmentId secondId = firstId == InvalidSegmentId ? InvalidSegmentId :
+            addSegment(node, old.endId, old.profile, second);
+        if (firstId == InvalidSegmentId || secondId == InvalidSegmentId || !removeSegment(id))
+        {
+            removeNode(node);
+            return std::nullopt;
+        }
+        return RoadSplitResult{.originalId = id, .firstId = firstId, .secondId = secondId,
+            .startId = old.startId, .endId = old.endId, .nodeId = node};
     }
 
     bool RoadNetwork::removeSegment(SegmentId id)

@@ -5,11 +5,22 @@
 #include "road_segment.h"
 #include "road_types.h"
 
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace ts
 {
+    struct RoadSplitResult
+    {
+        SegmentId originalId = InvalidSegmentId;
+        SegmentId firstId    = InvalidSegmentId;
+        SegmentId secondId   = InvalidSegmentId;
+        NodeId startId       = InvalidNodeId;
+        NodeId endId         = InvalidNodeId;
+        NodeId nodeId        = InvalidNodeId;
+    };
+
     class RoadNetwork
     {
     public:
@@ -37,6 +48,7 @@ namespace ts
 
         bool removeNode(NodeId id);
         bool removeSegment(SegmentId id);
+        std::optional<RoadSplitResult> splitSegment(SegmentId id, float t);
 
         void clear();
 

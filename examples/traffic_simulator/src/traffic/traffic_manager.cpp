@@ -147,6 +147,23 @@ namespace ts
         std::erase_if(m_junctions, [nodeId](const JunctionConnections& junction) { return junction.nodeId == nodeId; });
     }
 
+    void TrafficManager::remapSplitSegment(const RoadSplitResult& split)
+    {
+        for (auto& junction: m_junctions)
+        {
+            const SegmentId replacement = junction.nodeId == split.startId ? split.firstId : junction.nodeId == split.endId ? split.secondId : InvalidSegmentId;
+            if (replacement == InvalidSegmentId)
+                continue;
+            for (auto& connection: junction.connections)
+            {
+                if (connection.id.from.segmentId == split.originalId)
+                    connection.id.from.segmentId = replacement;
+                if (connection.id.to.segmentId == split.originalId)
+                    connection.id.to.segmentId = replacement;
+            }
+        }
+    }
+
     void TrafficManager::pruneInvalidConnections(const RoadNetwork& network)
     {
         std::erase_if(m_junctions, [&](const JunctionConnections& junction) { return network.getNode(junction.nodeId) == nullptr; });

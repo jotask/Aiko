@@ -4,6 +4,7 @@
 #include "road/road_network.h"
 #include "road_construction_point.h"
 #include "road_editor_settings.h"
+#include "traffic/traffic_manager.h"
 
 #include <cstdint>
 #include <optional>
@@ -20,7 +21,7 @@ namespace ts
     class RoadEditor
     {
     public:
-        void update(const aiko::InputContext& input, RoadNetwork& network, const RoadLayout& layout, aiko::Camera& camera, aiko::ivec2 viewportSize);
+        void update(const aiko::InputContext& input, RoadNetwork& network, TrafficManager& traffic, const RoadLayout& layout, aiko::Camera& camera, aiko::ivec2 viewportSize);
         void render(aiko::RenderContext& ctx, const RoadNetwork& network, const RoadLayout& layout);
         void renderGrid(aiko::RenderContext& ctx) const;
         void renderImgui(RoadNetwork& network);
@@ -55,6 +56,8 @@ namespace ts
         RoadCurve makeConstructionCurve(aiko::vec2 start, aiko::vec2 end) const;
         bool updateCurveHandles(const aiko::InputContext& input, RoadNetwork& network, const aiko::Camera& camera, aiko::ivec2 viewportSize, aiko::vec2 mouseScreenPosition);
         void renderCurveHandles(aiko::RenderContext& ctx, const RoadNetwork& network) const;
+
+        std::optional<aiko::vec2> m_splitPreview;
 
         RoadEditorSettings m_settings;
 

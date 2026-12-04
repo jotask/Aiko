@@ -1,5 +1,6 @@
 #include "road_editor.h"
 
+#include "geometry/cubic_bezier.h"
 #include "road/road_geometry_builder.h"
 #include "road/road_renderer.h"
 
@@ -15,9 +16,10 @@
 namespace ts
 {
 
-    void RoadEditor::update(const aiko::InputContext& input, RoadNetwork& network, const RoadLayout& layout, aiko::Camera& camera, aiko::ivec2 viewportSize)
+    void RoadEditor::update(const aiko::InputContext& input, RoadNetwork& network, TrafficManager& traffic, const RoadLayout& layout, aiko::Camera& camera, aiko::ivec2 viewportSize)
     {
-        m_mouseWorldValid  = false;
+        m_mouseWorldValid = false;
+        m_splitPreview.reset();
         m_hoveredNodeId    = InvalidNodeId;
         m_hoveredSegmentId = InvalidSegmentId;
 
@@ -88,9 +90,75 @@ namespace ts
 
         m_hoveredNodeId = findHoveredNode(network, mouseScreenPosition, camera, viewportSize);
 
-        if (m_hoveredNodeId == InvalidNodeId && m_settings.mode != RoadEditorMode::CreateRoad)
+        if (m_hoveredNodeId == InvalidNodeId)
         {
             m_hoveredSegmentId = findHoveredSegment(network, layout, mouseScreenPosition, camera, viewportSize);
+        }
+
+        // Snap the construction cursor to the original (untrimmed) road curve.
+        if (m_settings.mode == RoadEditorMode::CreateRoad && m_hoveredNodeId == InvalidNodeId && m_hoveredSegmentId != InvalidSegmentId)
+        {
+            const RoadSegment* segment = network.getSegment(m_hoveredSegmentId);
+            if (segment != nullptr)
+            {
+                const RoadNode* start = network.getNode(segment->startId);
+                const RoadNode* end   = network.getNode(segment->endId);
+                if (start != nullptr && end != nullptr)
+                {
+                    const auto p0 = start->position;
+                    const auto p3 = end->position;
+                    const CubicBezier curve{.p0 = p0, .p1 = p0 + segment->curve.startControlOffset, .p2 = p3 + segment->curve.endControlOffset, .p3 = p3};
+                    const auto evaluate = [&](float t) { return segment->curve.type == RoadCurveType::CubicBezier ? curve.evaluate(t) : p0 + (p3 - p0) * t; };
+                    const auto distance = [&](float t) { return aiko::math::distanceSquared(evaluate(t), m_mouseWorldPosition); };
+                    constexpr int Steps = 128;
+                    float bestT         = 0.0f;
+                    float bestDistance  = distance(bestT);
+                    for (int i = 1; i <= Steps; ++i)
+                    {
+                        const float t = static_cast<float>(i) / Steps;
+                        const float d = distance(t);
+                        if (d < bestDistance)
+                        {
+                            bestDistance = d;
+                            bestT        = t;
+                        }
+                    }
+                    float lo = std::max(0.0f, bestT - 1.0f / Steps);
+                    float hi = std::min(1.0f, bestT + 1.0f / Steps);
+                    for (int i = 0; i < 16; ++i)
+                    {
+                        const float a = lo + (hi - lo) / 3.0f;
+                        const float b = hi - (hi - lo) / 3.0f;
+                        if (distance(a) < distance(b))
+                            hi = b;
+                        else
+                            lo = a;
+                    }
+                    const float t       = (lo + hi) * 0.5f;
+                    const auto position = evaluate(t);
+                    // Avoid creating tiny segments close to existing nodes.
+                    constexpr float MinSplitDistance = 1.0f;
+                    if (t > 0.001f && t < 0.999f && aiko::math::distanceSquared(position, p0) >= MinSplitDistance * MinSplitDistance && aiko::math::distanceSquared(position, p3) >= MinSplitDistance * MinSplitDistance)
+                    {
+                        m_splitPreview = position;
+                        if (input.isMouseButtonJustPressed(aiko::MouseButton::MOUSE_BUTTON_LEFT) && !input.isMouseButtonJustPressed(aiko::MouseButton::MOUSE_BUTTON_RIGHT))
+                        {
+                            const auto split = network.splitSegment(m_hoveredSegmentId, t);
+                            if (!split)
+                                return;
+                            traffic.remapSplitSegment(*split);
+                            m_hoveredNodeId    = split->nodeId;
+                            m_hoveredSegmentId = InvalidSegmentId;
+                            m_splitPreview.reset();
+                        }
+                    }
+                    else
+                    {
+                        // Near a road endpoint, prefer the existing node.
+                        m_hoveredNodeId = t < 0.5f ? segment->startId : segment->endId;
+                    }
+                }
+            }
         }
 
         switch (m_settings.mode)
@@ -704,6 +772,11 @@ namespace ts
         if (const RoadNode* node = network.getNode(m_hoveredNodeId))
         {
             return {.position = node->position, .nodeId = node->id};
+        }
+
+        if (m_splitPreview)
+        {
+            return {.position = *m_splitPreview, .nodeId = InvalidNodeId};
         }
 
         // Snap to nearby nodes.

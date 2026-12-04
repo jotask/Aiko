@@ -8,6 +8,7 @@
 namespace ts
 {
     class RoadNetwork;
+    struct RoadSplitResult;
 
     class TrafficManager
     {
@@ -29,6 +30,7 @@ namespace ts
         void regenerateJunction(NodeId nodeId);
 
         void pruneInvalidConnections(const RoadNetwork& network);
+        void remapSplitSegment(const RoadSplitResult& split);
 
         std::span<const JunctionConnections> junctions() const
         {

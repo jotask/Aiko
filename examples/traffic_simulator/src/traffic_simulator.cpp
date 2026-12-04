@@ -41,7 +41,7 @@ namespace ts
         auto& camera = m_camera->getCamera();
 
         // The road editor continues to handle camera navigation.
-        m_editor.update(input(), m_network, m_layout, camera, viewportSize);
+        m_editor.update(input(), m_network, m_trafficManager, m_layout, camera, viewportSize);
 
         const auto& settings = m_editor.settings();
 
