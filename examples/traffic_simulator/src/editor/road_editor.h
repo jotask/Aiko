@@ -1,11 +1,14 @@
 #pragma once
 
+#include "road/road_network.h"
 #include "road_editor_settings.h"
 
 #include <cstdint>
 
 namespace aiko
 {
+    class InputContext;
+    class Camera;
     class RenderContext;
 }
 namespace ts
@@ -14,14 +17,20 @@ namespace ts
     class RoadEditor
     {
     public:
-        void update();
-        void render(aiko::RenderContext& ctx);
+        void update(const aiko::InputContext& input, RoadNetwork& network, const aiko::Camera& camera, aiko::ivec2 viewportSize);
+        void render(aiko::RenderContext& ctx, const RoadNetwork& network);
+        void renderGrid(aiko::RenderContext& ctx) const;
         void renderImgui();
         const RoadEditorSettings& settings() const { return m_settings; }
 
     private:
 
-        void renderGrid(aiko::RenderContext& ctx) const;
+        static aiko::vec2 screenToWorld(aiko::vec2 screenPosition, aiko::ivec2 viewportSize, const aiko::Camera& camera);
+        static aiko::vec2 worldToScreen(aiko::vec2 worldPosition, aiko::ivec2 viewportSize, const aiko::Camera& camera);
+
+        void updateSelection(const aiko::InputContext& input, RoadNetwork& network, aiko::vec2 mouseScreenPosition);
+        NodeId findHoveredNode(const RoadNetwork& network, aiko::vec2 screenPosition, const aiko::Camera& camera, aiko::ivec2 viewportSize) const;
+        aiko::vec2 snapToGrid(aiko::vec2 position) const;
 
         RoadEditorSettings m_settings;
 
@@ -32,6 +41,9 @@ namespace ts
         aiko::vec2 m_mouseWorldPosition = {0.0f};
         aiko::vec2 m_dragOffset = {0.0f};
         bool m_isDragging = false;
+
+        aiko::vec2 m_dragStartScreenPosition = {0.0f};
+        bool m_mouseWorldValid = false;
     };
 
 }

@@ -19,6 +19,8 @@ namespace ts
         virtual void render() override;
     private:
 
+        aiko::CameraComponent* m_camera = nullptr;
+
         RoadNetwork m_network;
         RoadEditor m_editor;
 

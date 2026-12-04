@@ -1,5 +1,6 @@
 #include "traffic_simulator.h"
 
+#include "layers/contexts/render_context.h"
 #include "layers/contexts/scene_context.h"
 #include "models/mesh_factory.h"
 
@@ -14,8 +15,9 @@ namespace ts
 
         scene().clearColor() = aiko::BLACK;
 
-        aiko::CameraComponent* camera = scene().createCamera(aiko::camera::CameraController::Fly, aiko::Camera::CameraType::Orthographic);
-        camera->getCamera().position = { 0.0f, 0.0f, 50.0f };
+        m_camera = scene().createCamera(aiko::camera::CameraController::Static, aiko::Camera::CameraType::Orthographic);
+        m_camera->getCamera().position = { 0.0f, 0.0f, 50.0f };
+        m_camera->getCamera().target = { 0.0f, 0.0f, 0.0f };
 
         NodeId a = m_network.addNode({-20.0f, 0.0f});
         NodeId b = m_network.addNode({0.0f, 0.0f});
@@ -32,13 +34,15 @@ namespace ts
 
     void TrafficSimulator::update()
     {
-        m_editor.update();
+        m_editor.update(input(), m_network, m_camera->getCamera(), renderer().getRenderSize());
     }
 
     void TrafficSimulator::render()
     {
-        m_editor.render(renderer());
+        m_editor.renderGrid(renderer());
         RoadRenderer::render(renderer(), m_network, m_editor.settings().renderSettings);
+        m_editor.render(renderer(), m_network);
+
         m_editor.renderImgui();
     }
 
