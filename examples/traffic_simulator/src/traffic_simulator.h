@@ -3,6 +3,7 @@
 #include "editor/lane_connection_editor.h"
 #include "editor/road_editor.h"
 #include "lane/lane_network.h"
+#include "navigation/route_inspector.h"
 #include "road/road_layout.h"
 #include "road/road_network.h"
 #include "road/road_renderer.h"
@@ -40,6 +41,7 @@ namespace ts
         RoadNetwork m_network;
         RoadLayout m_layout;
         LaneNetwork m_laneNetwork;
+        RouteInspector m_routeInspector;
         RoadEditor m_editor;
         TrafficManager m_trafficManager;
         LaneConnectionEditor m_laneConnectionEditor;

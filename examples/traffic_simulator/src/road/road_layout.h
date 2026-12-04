@@ -33,6 +33,7 @@ namespace ts
 
     struct RoadLayout
     {
+        bool valid = true;
         std::vector<RoadLayoutSegment> segments;
         std::vector<RoadJunctionGeometry> junctions;
     };

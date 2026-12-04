@@ -12,6 +12,7 @@ namespace ts
     {
     public:
         static std::optional<RoadGeometry> build(aiko::vec2 start, aiko::vec2 end, const RoadProfile& profile, const RoadCurve& curve = {});
+        static bool isGeometryValid(const RoadGeometry& geometry);
         static RoadSample sampleAtDistance(const RoadGeometry& geometry, float distance);
         static RoadGeometry trim(const RoadGeometry& geometry, float startTrim, float endTrim);
     };

@@ -57,9 +57,16 @@ namespace ts
         std::optional<RoadSplitResult> splitSegment(SegmentId id, float t);
 
         void clear();
+        bool setJunctionCornerRadius(float radius);
+        [[nodiscard]] float junctionCornerRadius() const
+        {
+            return m_junctionCornerRadius;
+        }
 
     private:
-        std::uint64_t m_revision = 0;
+        std::uint64_t m_revision     = 0;
+        float m_junctionCornerRadius = 3.0f;
+        bool hasValidLayout() const;
 
         static bool isValidPosition(aiko::vec2 position);
         static bool isValidSegmentLength(aiko::vec2 start, aiko::vec2 end);

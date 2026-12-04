@@ -4,6 +4,9 @@
 #include <layers/contexts/render_context.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <math/math.h>
 
 namespace ts
 {
@@ -35,6 +38,60 @@ namespace ts
             return {position.x, position.y, depth};
         }
 
+        float orient(aiko::vec2 a, aiko::vec2 b, aiko::vec2 c)
+        {
+            const auto u = b - a;
+            const auto v = c - a;
+            return u.x * v.y - u.y * v.x;
+        }
+
+        // A folded normal-offset cell is not a valid quadrilateral. Treat its
+        // four corners as a local swept footprint instead of emitting inverted
+        // strip triangles. Adjacent cells share their cross-section edge.
+        void drawSweptCell(aiko::RenderContext& ctx, const RoadSample& a,
+                           const RoadSample& b, const aiko::Color& color, float depth)
+        {
+            const auto triangle = [&](aiko::vec2 p, aiko::vec2 q, aiko::vec2 s)
+            {
+                if (orient(p, q, s) < 0.0f)
+                    ctx.drawTriangle(toPosition(p, depth), toPosition(q, depth), toPosition(s, depth), color);
+            };
+            // Require a convex clockwise quad, not just two clockwise triangles.
+            if (orient(a.left, b.left, b.right) < 0.0f &&
+                orient(b.left, b.right, a.right) < 0.0f &&
+                orient(b.right, a.right, a.left) < 0.0f &&
+                orient(a.right, a.left, b.left) < 0.0f)
+            {
+                triangle(a.left, b.left, a.right);
+                triangle(b.left, b.right, a.right);
+                return;
+            }
+            std::array<aiko::vec2, 4> points{a.left, a.right, b.left, b.right};
+            std::sort(points.begin(), points.end(), [](const auto& p, const auto& q)
+            {
+                return p.x < q.x || (p.x == q.x && p.y < q.y);
+            });
+            std::array<aiko::vec2, 8> hull{};
+            std::size_t count = 0;
+            for (const auto& p : points)
+            {
+                while (count >= 2 && orient(hull[count - 2], hull[count - 1], p) <= 0.0f)
+                    --count;
+                hull[count++] = p;
+            }
+            const auto lower = count;
+            for (int i = 2; i >= 0; --i)
+            {
+                const auto p = points[static_cast<std::size_t>(i)];
+                while (count > lower && orient(hull[count - 2], hull[count - 1], p) <= 0.0f)
+                    --count;
+                hull[count++] = p;
+            }
+            if (count > 0) --count; // repeated first vertex
+            for (std::size_t i = 1; i + 1 < count; ++i)
+                triangle(hull[0], hull[i + 1], hull[i]); // clockwise
+        }
+
         void drawSurface(
             aiko::RenderContext& ctx,
             const RoadGeometry& geometry,
@@ -48,17 +105,7 @@ namespace ts
                 const RoadSample& a = geometry.samples[i - 1];
                 const RoadSample& b = geometry.samples[i];
 
-                ctx.drawTriangle(
-                    toPosition(a.left, depth),
-                    toPosition(b.left, depth),
-                    toPosition(a.right, depth),
-                    color);
-
-                ctx.drawTriangle(
-                    toPosition(b.left, depth),
-                    toPosition(b.right, depth),
-                    toPosition(a.right, depth),
-                    color);
+                drawSweptCell(ctx, a, b, color, depth);
             }
         }
     }
@@ -145,6 +192,10 @@ namespace ts
 
                 const auto end =
                     b.position + b.normal * offset;
+
+                if (aiko::math::dot(end - start, a.tangent) <= 0.0f ||
+                    aiko::math::dot(end - start, b.tangent) <= 0.0f)
+                    continue;
 
                 ctx.drawLine(
                     toPosition(start, MarkingDepth),
@@ -305,15 +356,15 @@ namespace ts
             const RoadSample& a = geometry.samples[i - 1];
             const RoadSample& b = geometry.samples[i];
 
-            ctx.drawLine(
-                toPosition(a.left, outlineDepth),
-                toPosition(b.left, outlineDepth),
-                outlineColor);
+            if (aiko::math::dot(b.left - a.left, a.tangent) > 0.0f &&
+                aiko::math::dot(b.left - a.left, b.tangent) > 0.0f)
+                ctx.drawLine(toPosition(a.left, outlineDepth),
+                             toPosition(b.left, outlineDepth), outlineColor);
 
-            ctx.drawLine(
-                toPosition(a.right, outlineDepth),
-                toPosition(b.right, outlineDepth),
-                outlineColor);
+            if (aiko::math::dot(b.right - a.right, a.tangent) > 0.0f &&
+                aiko::math::dot(b.right - a.right, b.tangent) > 0.0f)
+                ctx.drawLine(toPosition(a.right, outlineDepth),
+                             toPosition(b.right, outlineDepth), outlineColor);
         }
 
         const RoadSample& start = geometry.samples.front();

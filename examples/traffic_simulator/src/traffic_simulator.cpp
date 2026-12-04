@@ -10,6 +10,8 @@
 #include <components/camera_component.h>
 #include <components/mesh_component.h>
 
+#include <imgui.h>
+
 namespace ts
 {
 
@@ -65,7 +67,7 @@ namespace ts
         if (layoutDirty)
         {
             m_trafficManager.pruneInvalidConnections(m_network);
-            m_layout            = RoadLayoutBuilder::build(m_network, settings.junctionCornerRadius);
+            m_layout            = RoadLayoutBuilder::build(m_network, m_network.junctionCornerRadius());
             m_builtRoadRevision = m_network.revision();
             m_builtCornerRadius = settings.junctionCornerRadius;
             ++m_layoutBuildCount;
@@ -80,6 +82,7 @@ namespace ts
             m_builtTrafficRevision    = m_trafficManager.revision();
             m_builtConnectionSettings = settings.laneConnectionSettings;
             ++m_laneBuildCount;
+            m_routeInspector.networkChanged(m_laneNetwork);
         }
 
         m_networksInitialized = true;
@@ -126,7 +129,20 @@ namespace ts
             }
         }
 
+        if (!editingConnections)
+        {
+            m_routeInspector.render(renderer(), m_laneNetwork);
+            m_routeInspector.renderImgui();
+        }
+
         m_editor.renderImgui(m_network);
+
+        // Editing can represent asphalt even when a lane is not drivable.
+        std::size_t expectedLanes = 0;
+        for (const auto& segment: m_layout.segments)
+        {
+            expectedLanes += segment.profile.laneCount();
+        }
 
         if (editingConnections)
         {

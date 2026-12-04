@@ -2,6 +2,9 @@
 
 #include "lane_connection_builder.h"
 
+#include <math/math.h>
+
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -10,6 +13,23 @@ namespace ts
     namespace
     {
         constexpr float MinSampleDistance = 0.000001f;
+
+        double orientation(aiko::vec2 a, aiko::vec2 b, aiko::vec2 c)
+        {
+            const double ux = double(b.x) - a.x, uy = double(b.y) - a.y;
+            const double vx = double(c.x) - a.x, vy = double(c.y) - a.y;
+            return ux * vy - uy * vx;
+        }
+
+        bool intersects(aiko::vec2 a, aiko::vec2 b, aiko::vec2 c, aiko::vec2 d)
+        {
+            if (std::max(a.x, b.x) < std::min(c.x, d.x) || std::max(c.x, d.x) < std::min(a.x, b.x) || std::max(a.y, b.y) < std::min(c.y, d.y) || std::max(c.y, d.y) < std::min(a.y, b.y))
+                return false;
+            const double x = orientation(a, b, c), y = orientation(a, b, d);
+            const double z = orientation(c, d, a), w = orientation(c, d, b);
+            const auto oppositeOrZero = [](double p, double q) { return (p <= 0.0 && q >= 0.0) || (p >= 0.0 && q <= 0.0); };
+            return oppositeOrZero(x, y) && oppositeOrZero(z, w);
+        }
     }
 
     LaneNetwork LaneNetworkBuilder::build(const RoadLayout& layout, const LaneConnectionSettings& settings, TrafficManager& traffic)
@@ -99,7 +119,14 @@ namespace ts
 
             if (!lane.samples.empty())
             {
-                const float distance = aiko::math::length(position - lane.samples.back().position);
+                const auto step = position - lane.samples.back().position;
+                if (aiko::math::dot(step, tangent) <= 0.0f || aiko::math::dot(step, lane.samples.back().tangent) <= 0.0f)
+                    return std::nullopt;
+                // Non-adjacent intersections indicate a self-crossing lane.
+                for (std::size_t j = 1; j + 1 < lane.samples.size(); ++j)
+                    if (intersects(lane.samples[j - 1].position, lane.samples[j].position, lane.samples.back().position, position))
+                        return std::nullopt;
+                const float distance = aiko::math::length(step);
 
                 if (!std::isfinite(distance) || distance <= MinSampleDistance)
                 {

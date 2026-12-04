@@ -365,7 +365,11 @@ namespace ts
 
             ImGui::Separator();
 
-            ImGui::SliderFloat("Junction Corner Radius", &m_settings.junctionCornerRadius, 0.0f, 20.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::SliderFloat("Junction Corner Radius", &m_settings.junctionCornerRadius, 0.0f, 20.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp))
+            {
+                if (!network.setJunctionCornerRadius(m_settings.junctionCornerRadius))
+                    m_settings.junctionCornerRadius = network.junctionCornerRadius();
+            }
             ImGui::Checkbox("Show Curve Handles", &m_settings.showCurveHandles);
             ImGui::SliderFloat("Handle Pick Radius", &m_settings.controlHandlePickRadiusPixels, 4.0f, 30.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
         }
@@ -1239,15 +1243,10 @@ namespace ts
         const aiko::vec2 handlePosition = m_mouseWorldPosition + m_handleDragOffset;
 
         RoadCurve curve = segment->curve;
-
         if (m_draggedHandle == CurveHandle::Start)
-        {
             curve.startControlOffset = handlePosition - start->position;
-        }
         else
-        {
             curve.endControlOffset = handlePosition - end->position;
-        }
 
         network.setCurve(segment->id, curve);
 
