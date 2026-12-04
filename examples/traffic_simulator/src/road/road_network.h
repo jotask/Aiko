@@ -32,7 +32,6 @@ namespace ts
         void clear();
     private:
 
-        static constexpr float MinSegmentLength = 0.01f;
         static bool isValidPosition(aiko::vec2 position);
         static bool isValidSegmentLength(aiko::vec2 start, aiko::vec2 end);
 

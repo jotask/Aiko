@@ -11,4 +11,6 @@ namespace ts
     constexpr NodeId InvalidNodeId = 0;
     constexpr SegmentId InvalidSegmentId = 0;
 
+    static constexpr float MinSegmentLength = 0.01f;
+
 }

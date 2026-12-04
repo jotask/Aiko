@@ -12,6 +12,8 @@ namespace ts
     void TrafficSimulator::init()
     {
 
+        scene().clearColor() = aiko::BLACK;
+
         aiko::CameraComponent* camera = scene().createCamera(aiko::camera::CameraController::Fly, aiko::Camera::CameraType::Orthographic);
         camera->getCamera().position = { 0.0f, 0.0f, 50.0f };
 
