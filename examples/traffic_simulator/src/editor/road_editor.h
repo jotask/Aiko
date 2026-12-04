@@ -1,9 +1,9 @@
 #pragma once
 
+#include "road/road_layout.h"
 #include "road/road_network.h"
 #include "road_construction_point.h"
 #include "road_editor_settings.h"
-#include "road/road_layout.h"
 
 #include <cstdint>
 #include <optional>
@@ -24,12 +24,15 @@ namespace ts
         void render(aiko::RenderContext& ctx, const RoadNetwork& network, const RoadLayout& layout);
         void renderGrid(aiko::RenderContext& ctx) const;
         void renderImgui(RoadNetwork& network);
-        const RoadEditorSettings& settings() const { return m_settings; }
+        const RoadEditorSettings& settings() const
+        {
+            return m_settings;
+        }
+
+        static aiko::vec2 worldToScreen(aiko::vec2 worldPosition, aiko::ivec2 viewportSize, const aiko::Camera& camera);
 
     private:
-
         static aiko::vec2 screenToWorld(aiko::vec2 screenPosition, aiko::ivec2 viewportSize, const aiko::Camera& camera);
-        static aiko::vec2 worldToScreen(aiko::vec2 worldPosition, aiko::ivec2 viewportSize, const aiko::Camera& camera);
 
         void updateSelection(const aiko::InputContext& input, RoadNetwork& network, aiko::vec2 mouseScreenPosition);
         NodeId findHoveredNode(const RoadNetwork& network, aiko::vec2 screenPosition, const aiko::Camera& camera, aiko::ivec2 viewportSize) const;
@@ -55,22 +58,22 @@ namespace ts
 
         RoadEditorSettings m_settings;
 
-        NodeId m_hoveredNodeId = InvalidNodeId;
+        NodeId m_hoveredNodeId  = InvalidNodeId;
         NodeId m_selectedNodeId = InvalidNodeId;
-        NodeId m_draggedNodeId = InvalidNodeId;
+        NodeId m_draggedNodeId  = InvalidNodeId;
         std::optional<RoadConstructionPoint> m_constructionStart;
         std::optional<RoadConstructionPoint> m_constructionEnd;
         aiko::vec2 m_mouseWorldPosition = {0.0f};
-        aiko::vec2 m_dragOffset = {0.0f};
-        bool m_isDragging = false;
+        aiko::vec2 m_dragOffset         = {0.0f};
+        bool m_isDragging               = false;
 
         aiko::vec2 m_dragStartScreenPosition = {0.0f};
-        bool m_mouseWorldValid = false;
+        bool m_mouseWorldValid               = false;
 
         SegmentId m_hoveredSegmentId = InvalidSegmentId;
 
         aiko::vec2 m_previousMouseScreenPosition = {0.0f};
-        bool m_isPanning = false;
+        bool m_isPanning                         = false;
 
         enum class CurveHandle
         {
@@ -79,7 +82,7 @@ namespace ts
             End
         };
         SegmentId m_selectedSegmentId = InvalidSegmentId;
-        CurveHandle m_draggedHandle = CurveHandle::None;
+        CurveHandle m_draggedHandle   = CurveHandle::None;
         aiko::vec2 m_handleDragOffset = {0.0f};
     };
 

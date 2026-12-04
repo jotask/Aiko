@@ -4,8 +4,8 @@ namespace ts
 {
     struct RoadRenderSettings
     {
-        bool showNodes = true;
-        bool showLaneMarkings = true;
+        bool showNodes           = true;
+        bool showLaneMarkings    = true;
         bool showDirectionArrows = true;
     };
 }

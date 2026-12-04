@@ -1,8 +1,8 @@
 #pragma once
 
+#include "road_curve.h"
 #include "road_geometry.h"
 #include "road_profile.h"
-#include "road_curve.h"
 
 #include <optional>
 

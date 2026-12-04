@@ -14,9 +14,9 @@ namespace ts
 
     struct LaneId
     {
-        SegmentId segmentId = InvalidSegmentId;
+        SegmentId segmentId     = InvalidSegmentId;
         LaneDirection direction = LaneDirection::Forward;
-        uint32_t index = 0;
+        uint32_t index          = 0;
 
         bool operator==(const LaneId&) const = default;
 

@@ -14,13 +14,13 @@ namespace ts
         SegmentId id = InvalidSegmentId;
 
         NodeId startId = InvalidNodeId;
-        NodeId endId = InvalidNodeId;
+        NodeId endId   = InvalidNodeId;
 
         RoadProfile profile;
         RoadGeometry geometry;
 
         float startTrim = 0.0f;
-        float endTrim = 0.0f;
+        float endTrim   = 0.0f;
     };
 
     struct RoadJunctionGeometry

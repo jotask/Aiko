@@ -11,8 +11,8 @@ namespace ts
 
     struct RoadCurve
     {
-        RoadCurveType type = RoadCurveType::Straight;
+        RoadCurveType type            = RoadCurveType::Straight;
         aiko::vec2 startControlOffset = {0.0f};
-        aiko::vec2 endControlOffset = {0.0f};
+        aiko::vec2 endControlOffset   = {0.0f};
     };
 }

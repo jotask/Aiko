@@ -8,9 +8,7 @@ namespace ts
 {
 
     RoadNetwork::RoadNetwork()
-    {
-
-    }
+    {}
 
     RoadNetwork::~RoadNetwork()
     {
@@ -27,16 +25,13 @@ namespace ts
         {
             return InvalidNodeId;
         }
-        m_nodes.push_back({
-            .id = m_nextNodeId++,
-            .position = position
-        });
+        m_nodes.push_back({.id = m_nextNodeId++, .position = position});
         return m_nodes.back().id;
     }
 
     const RoadNode* RoadNetwork::getNode(NodeId id) const
     {
-        for (const RoadNode& node : m_nodes)
+        for (const RoadNode& node: m_nodes)
         {
             if (node.id == id)
             {
@@ -54,7 +49,7 @@ namespace ts
         }
 
         const RoadNode* startNode = getNode(start);
-        const RoadNode* endNode = getNode(end);
+        const RoadNode* endNode   = getNode(end);
 
         if (startNode == nullptr || endNode == nullptr)
         {
@@ -71,9 +66,9 @@ namespace ts
             return InvalidSegmentId;
         }
 
-        for (const RoadSegment& segment : m_segments)
+        for (const RoadSegment& segment: m_segments)
         {
-            const bool sameDirection = segment.startId == start && segment.endId == end;
+            const bool sameDirection     = segment.startId == start && segment.endId == end;
             const bool oppositeDirection = segment.startId == end && segment.endId == start;
             if (sameDirection || oppositeDirection)
             {
@@ -92,18 +87,18 @@ namespace ts
         }
 
         m_segments.push_back({
-            .id = m_nextSegmentId++,
-            .startId = start,
-            .endId = end,
-            .profile = profile,
-            .curve = curve,
+                .id      = m_nextSegmentId++,
+                .startId = start,
+                .endId   = end,
+                .profile = profile,
+                .curve   = curve,
         });
         return m_segments.back().id;
     }
 
     const RoadSegment* RoadNetwork::getSegment(SegmentId id) const
     {
-        for (const RoadSegment& segment : m_segments)
+        for (const RoadSegment& segment: m_segments)
         {
             if (segment.id == id)
             {
@@ -119,14 +114,14 @@ namespace ts
         {
             return false;
         }
-        for (RoadNode& node : m_nodes)
+        for (RoadNode& node: m_nodes)
         {
             if (node.id != id)
             {
                 continue;
             }
 
-            for (const RoadSegment& segment : m_segments)
+            for (const RoadSegment& segment: m_segments)
             {
                 NodeId otherId = InvalidNodeId;
 
@@ -156,7 +151,7 @@ namespace ts
                 }
 
                 const RoadNode* start = getNode(segment.startId);
-                const RoadNode* end = getNode(segment.endId);
+                const RoadNode* end   = getNode(segment.endId);
 
                 if (start == nullptr || end == nullptr)
                 {
@@ -164,9 +159,9 @@ namespace ts
                 }
 
                 const aiko::vec2 startPosition = segment.startId == id ? position : start->position;
-                const aiko::vec2 endPosition = segment.endId == id ? position : end->position;
+                const aiko::vec2 endPosition   = segment.endId == id ? position : end->position;
 
-                if (RoadGeometryBuilder::build(startPosition, endPosition,segment.profile,segment.curve) == std::nullopt)
+                if (RoadGeometryBuilder::build(startPosition, endPosition, segment.profile, segment.curve) == std::nullopt)
                 {
                     return false;
                 }
@@ -177,15 +172,9 @@ namespace ts
         return false;
     }
 
-    bool RoadNetwork::setCurve(SegmentId id,const RoadCurve& curve)
+    bool RoadNetwork::setCurve(SegmentId id, const RoadCurve& curve)
     {
-        const auto it = std::find_if(
-            m_segments.begin(),
-            m_segments.end(),
-            [id](const RoadSegment& segment)
-            {
-                return segment.id == id;
-            });
+        const auto it = std::find_if(m_segments.begin(), m_segments.end(), [id](const RoadSegment& segment) { return segment.id == id; });
 
         if (it == m_segments.end())
         {
@@ -193,7 +182,7 @@ namespace ts
         }
 
         const RoadNode* start = getNode(it->startId);
-        const RoadNode* end = getNode(it->endId);
+        const RoadNode* end   = getNode(it->endId);
 
         if (start == nullptr || end == nullptr)
         {
@@ -210,17 +199,9 @@ namespace ts
         return true;
     }
 
-    bool RoadNetwork::setProfile(
-        SegmentId id,
-        const RoadProfile& profile)
+    bool RoadNetwork::setProfile(SegmentId id, const RoadProfile& profile)
     {
-        const auto it = std::find_if(
-            m_segments.begin(),
-            m_segments.end(),
-            [id](const RoadSegment& segment)
-            {
-                return segment.id == id;
-            });
+        const auto it = std::find_if(m_segments.begin(), m_segments.end(), [id](const RoadSegment& segment) { return segment.id == id; });
 
         if (it == m_segments.end())
         {
@@ -228,18 +209,14 @@ namespace ts
         }
 
         const RoadNode* start = getNode(it->startId);
-        const RoadNode* end = getNode(it->endId);
+        const RoadNode* end   = getNode(it->endId);
 
         if (start == nullptr || end == nullptr)
         {
             return false;
         }
 
-        if (!RoadGeometryBuilder::build(
-                start->position,
-                end->position,
-                profile,
-                it->curve))
+        if (!RoadGeometryBuilder::build(start->position, end->position, profile, it->curve))
         {
             return false;
         }
@@ -255,12 +232,12 @@ namespace ts
         {
             return false;
         }
-        auto toErase = std::find_if(m_nodes.begin(), m_nodes.end(), [id](const RoadNode& other){ return other.id == id; });
+        auto toErase = std::find_if(m_nodes.begin(), m_nodes.end(), [id](const RoadNode& other) { return other.id == id; });
         if (toErase == m_nodes.end())
         {
             return false;
         }
-        auto eraseIf = [id](const RoadSegment& segment) -> bool { return segment.startId == id || segment.endId == id;};
+        auto eraseIf = [id](const RoadSegment& segment) -> bool { return segment.startId == id || segment.endId == id; };
         std::erase_if(m_segments, eraseIf);
         m_nodes.erase(toErase);
         return true;
@@ -272,7 +249,7 @@ namespace ts
         {
             return false;
         }
-        auto toErase = std::find_if(m_segments.begin(), m_segments.end(), [id](const RoadSegment& other){ return other.id == id; });
+        auto toErase = std::find_if(m_segments.begin(), m_segments.end(), [id](const RoadSegment& other) { return other.id == id; });
         if (toErase == m_segments.end())
         {
             return false;
@@ -296,7 +273,6 @@ namespace ts
     {
         const float distanceSquared = aiko::math::distanceSquared(start, end);
         return aiko::math::isfinite(distanceSquared) && distanceSquared >= MinSegmentLength * MinSegmentLength;
-
     }
 
 }

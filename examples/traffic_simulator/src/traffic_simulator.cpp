@@ -18,75 +18,94 @@ namespace ts
 
         scene().clearColor() = aiko::BLACK;
 
-        m_camera = scene().createCamera(aiko::camera::CameraController::Static, aiko::Camera::CameraType::Orthographic);
-        m_camera->getCamera().position = { 0.0f, 0.0f, 50.0f };
-        m_camera->getCamera().target = { 0.0f, 0.0f, 0.0f };
+        m_camera                       = scene().createCamera(aiko::camera::CameraController::Static, aiko::Camera::CameraType::Orthographic);
+        m_camera->getCamera().position = {0.0f, 0.0f, 50.0f};
+        m_camera->getCamera().target   = {0.0f, 0.0f, 0.0f};
 
         NodeId a = m_network.addNode({-20.0f, 0.0f});
         NodeId b = m_network.addNode({0.0f, 0.0f});
         NodeId c = m_network.addNode({20.0f, 0.0f});
         NodeId d = m_network.addNode({0.0f, 20.0f});
-        NodeId e = m_network.addNode({14.0f,  -12.0f});
+        NodeId e = m_network.addNode({14.0f, -12.0f});
 
         m_network.addSegment(a, b, {.forwardLaneCount = 1, .backwardLaneCount = 1});
         m_network.addSegment(b, c, {.forwardLaneCount = 2, .backwardLaneCount = 2});
         m_network.addSegment(b, d, {.forwardLaneCount = 1, .backwardLaneCount = 0});
         m_network.addSegment(c, e, {.forwardLaneCount = 1, .backwardLaneCount = 1});
-
     }
 
     void TrafficSimulator::update()
     {
-        m_editor.update(
-            input(),
-            m_network,
-            m_layout,
-            m_camera->getCamera(),
-            renderer().getRenderSize());
+        const auto viewportSize = renderer().getRenderSize();
+
+        auto& camera = m_camera->getCamera();
+
+        // The road editor continues to handle camera navigation.
+        m_editor.update(input(), m_network, m_layout, camera, viewportSize);
+
+        const auto& settings = m_editor.settings();
+
+        if (settings.mode == RoadEditorMode::LaneConnections)
+        {
+            m_laneConnectionEditor.update(input(), m_network, m_layout, m_laneNetwork, m_trafficManager, settings.laneConnectionSettings, camera, viewportSize);
+        }
+        else
+        {
+            m_laneConnectionEditor.clearSelection();
+        }
     }
 
     void TrafficSimulator::render()
     {
-        const RoadEditorSettings& settings =
-            m_editor.settings();
+        const auto& settings = m_editor.settings();
 
-        m_layout = RoadLayoutBuilder::build(
-            m_network,
-            settings.junctionCornerRadius);
+        m_trafficManager.pruneInvalidOverrides(m_network);
 
-        m_laneNetwork = LaneNetworkBuilder::build(
-            m_layout,
-            settings.laneConnectionSettings);
+        m_layout = RoadLayoutBuilder::build(m_network, settings.junctionCornerRadius);
+
+        m_laneNetwork = LaneNetworkBuilder::build(m_layout, settings.laneConnectionSettings, m_trafficManager);
+
+        const bool editingConnections = settings.mode == RoadEditorMode::LaneConnections;
 
         m_editor.renderGrid(renderer());
 
-        RoadRenderer::render(
-            renderer(),
-            m_network,
-            m_layout,
-            settings.renderSettings);
+        // Reduce visual clutter while editing lane connections.
+        RoadRenderSettings roadRenderSettings = settings.renderSettings;
 
-        m_editor.render(
-            renderer(),
-            m_network,
-            m_layout);
-
-        if (settings.showLaneNetwork)
+        if (editingConnections)
         {
-            LaneRenderer::render(
-                renderer(),
-                m_laneNetwork);
+            roadRenderSettings.showDirectionArrows = false;
+            roadRenderSettings.showNodes           = false;
         }
 
-        if (settings.showLaneConnections)
+        RoadRenderer::render(renderer(), m_network, m_layout, roadRenderSettings);
+
+        if (editingConnections)
         {
-            LaneRenderer::renderConnections(
-                renderer(),
-                m_laneNetwork);
+            // Only render connections at the selected junction.
+            m_laneConnectionEditor.render(renderer(), m_network, m_layout, m_laneNetwork, m_trafficManager);
+        }
+        else
+        {
+            m_editor.render(renderer(), m_network, m_layout);
+
+            if (settings.showLaneNetwork)
+            {
+                LaneRenderer::render(renderer(), m_laneNetwork);
+            }
+
+            if (settings.showLaneConnections)
+            {
+                LaneRenderer::renderConnections(renderer(), m_laneNetwork);
+            }
         }
 
         m_editor.renderImgui(m_network);
+
+        if (editingConnections)
+        {
+            m_laneConnectionEditor.renderImgui(m_laneNetwork, m_trafficManager);
+        }
     }
 
 }
-

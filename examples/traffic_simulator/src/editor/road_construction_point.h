@@ -7,6 +7,6 @@ namespace ts
     struct RoadConstructionPoint
     {
         aiko::vec2 position = {0.0f};
-        NodeId nodeId = InvalidNodeId;
+        NodeId nodeId       = InvalidNodeId;
     };
 }

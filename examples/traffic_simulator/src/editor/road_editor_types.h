@@ -10,6 +10,7 @@ namespace ts
         Select,
         CreateRoad,
         Delete,
+        LaneConnections,
     };
 
 }

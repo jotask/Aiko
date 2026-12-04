@@ -1,7 +1,7 @@
 #pragma once
 
-#include "lane_types.h"
 #include "lane_sample.h"
+#include "lane_types.h"
 
 #include <vector>
 
@@ -32,7 +32,7 @@ namespace ts
         LaneTurnType turnType = LaneTurnType::Straight;
 
         float turnAngle = 0.0f;
-        float length = 0.0f;
+        float length    = 0.0f;
 
         std::vector<LaneSample> samples;
     };

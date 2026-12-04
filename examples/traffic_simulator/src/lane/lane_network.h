@@ -19,8 +19,7 @@ namespace ts
 
         const Lane* getLane(const LaneId& id) const;
 
-        const LaneConnection* getConnection(
-            const LaneConnectionId& id) const;
+        const LaneConnection* getConnection(const LaneConnectionId& id) const;
 
         std::span<const Lane> lanes() const
         {
