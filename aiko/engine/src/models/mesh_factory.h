@@ -16,6 +16,7 @@
         MeshAsset generateQuad();
         MeshAsset generateCircle(uint segments);
         MeshAsset generateTriangle();
+        MeshAsset generateTriangle(vec3 a, vec3 b, vec3 c);
 
         // 3D
         MeshAsset generatePyramid();

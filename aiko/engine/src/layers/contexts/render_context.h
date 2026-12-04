@@ -33,6 +33,7 @@ namespace aiko
         void drawLine(const vec3& start, const vec3& end, const Color& color);
         void drawRectangle(const vec3& position, const vec3& size);
         void drawCircle(const vec3& pos, const vec3& size, const uint segments, const Color& color);
+        void drawTriangle(const vec3& a,const vec3& b,const vec3& c,const Color& color);
 
         void drawMesh(const Transform& transform, const Mesh& mesh, const Material& material);
         void drawModel(const Transform& transform, const Model& model);

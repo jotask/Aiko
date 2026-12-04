@@ -46,6 +46,14 @@ namespace aiko
         renderTriangle(pos, size, &material);
     }
 
+    void RenderSystem::renderTriangle(vec3 a, vec3 b, vec3 c, Color color)
+    {
+        Material material = makePrimitiveMaterial(color);
+        const MeshAsset meshAsset = aiko::mesh::factory::generateTriangle(a, b, c);
+        Transform transform;
+        m_renderModule->submitTransient(transform, material, meshAsset, TransientTopology::Triangles);
+    }
+
     void RenderSystem::renderRectangle(vec3 pos, vec3 size, Color color)
     {
         Material material = makePrimitiveMaterial(color);

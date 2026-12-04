@@ -40,6 +40,11 @@ namespace aiko
         m_renderSystem->renderCircle(pos, size, segments, color);
     }
 
+    void RenderContext::drawTriangle(const vec3& a, const vec3& b, const vec3& c, const Color& color)
+    {
+        m_renderSystem->renderTriangle(a, b, c, color);
+    }
+
     void RenderContext::drawMesh(const Transform& transform, const Mesh& mesh, const Material& material)
     {
         m_renderSystem->render(transform, mesh, material);

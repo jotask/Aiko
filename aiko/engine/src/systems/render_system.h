@@ -115,6 +115,7 @@ namespace aiko
         void renderPoint(vec3 pos, Color color);
         void renderLine(vec3 start, vec3 end, Color color);
         void renderTriangle(vec3 pos, vec3 size, Color color);
+        void renderTriangle(vec3 a, vec3 b, vec3 c, Color color);
         void renderRectangle(vec3 pos, vec3 size, Color color);
         void renderCircle(vec3 pos, vec3 size, uint segments, Color color);
         void renderNgon(vec3 pos, vec3 size, uint polygons, Color color);

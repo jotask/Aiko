@@ -598,6 +598,32 @@ namespace aiko
 
         }
 
+        MeshAsset generateTriangle(vec3 a, vec3 b, vec3 c)
+        {
+            MeshAsset data;
+
+
+            data.m_vertices = { a, b, c };
+
+            data.m_textCoord =
+            {
+                    {0.0f, 1.0f},
+                    {0.0f, 0.0f},
+                    {1.0f, 0.0f},
+                };
+
+            data.m_colors = vector<Color>(data.m_vertices.size(), WHITE);
+
+            data.m_indices =
+            {
+                0, 1, 2
+            };
+
+            recalculateNormals(data);
+            return data;
+
+        }
+
     }
 
 }
