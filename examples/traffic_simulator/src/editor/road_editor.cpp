@@ -456,6 +456,7 @@ namespace ts
         if (ImGui::CollapsingHeader("Visualization", ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::Checkbox("Show Grid", &m_settings.showGrid);
+            ImGui::Checkbox("Show Lane Network", &m_settings.showLaneNetwork);
 
             if (m_settings.showGrid)
             {

@@ -43,6 +43,8 @@ namespace ts
         float junctionCornerRadius = 3.0f;
         bool showCurveHandles = true;
         float controlHandlePickRadiusPixels = 12.0f;
+
+        bool showLaneNetwork = true;
     };
 
 }

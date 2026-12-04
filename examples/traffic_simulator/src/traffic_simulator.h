@@ -1,9 +1,10 @@
 #pragma once
 
 #include "editor/road_editor.h"
+#include "lane/lane_network.h"
+#include "road/road_layout.h"
 #include "road/road_network.h"
 #include "road/road_renderer.h"
-#include "road/road_layout.h"
 
 #include <layers/layer.h>
 
@@ -24,6 +25,7 @@ namespace ts
 
         RoadNetwork m_network;
         RoadLayout m_layout;
+        LaneNetwork m_laneNetwork;
         RoadEditor m_editor;
 
     };
