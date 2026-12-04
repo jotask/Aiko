@@ -102,7 +102,10 @@ namespace ts
 
         const bool editingConnections = settings.mode == RoadEditorMode::LaneConnections;
 
-        m_editor.renderGrid(renderer());
+        m_gridMesh.render(renderer(), std::make_tuple(settings.showGrid, settings.gridSize, settings.gridExtent, settings.majorGridInterval, settings.showGridAxes), [&]()
+        {
+            m_editor.renderGrid(renderer());
+        });
 
         // Reduce visual clutter while editing lane connections.
         RoadRenderSettings roadRenderSettings = settings.renderSettings;
@@ -113,49 +116,66 @@ namespace ts
             roadRenderSettings.showNodes           = false;
         }
 
-        RoadRenderer::render(renderer(), m_network, m_layout, roadRenderSettings);
+        m_roadMesh.render(renderer(), std::make_tuple(m_layoutBuildCount, roadRenderSettings.showLaneMarkings, roadRenderSettings.showDirectionArrows, roadRenderSettings.showNodes), [&]()
+        {
+            RoadRenderer::render(renderer(), m_network, m_layout, roadRenderSettings);
+        });
 
         if (editingConnections)
         {
             // Only render connections at the selected junction.
-            m_laneConnectionEditor.render(renderer(), m_network, m_layout, m_laneNetwork, m_trafficManager, settings.laneConnectionSettings);
+            m_connectionEditorMesh.render(renderer(), [&]()
+            {
+                m_laneConnectionEditor.render(renderer(), m_network, m_layout, m_laneNetwork, m_trafficManager, settings.laneConnectionSettings);
+            });
         }
         else
         {
-            m_editor.render(renderer(), m_network, m_layout);
+            m_editorMesh.render(renderer(), [&]()
+            {
+                m_editor.render(renderer(), m_network, m_layout);
+            });
 
             if (settings.showLaneNetwork)
             {
-                LaneRenderer::render(renderer(), m_laneNetwork);
+                m_laneMesh.render(renderer(), m_laneBuildCount, [&]()
+                {
+                    LaneRenderer::render(renderer(), m_laneNetwork);
+                });
             }
 
             if (settings.showLaneConnections)
             {
-                LaneRenderer::renderConnections(renderer(), m_laneNetwork);
+                m_connectionMesh.render(renderer(), m_laneBuildCount, [&]()
+                {
+                    LaneRenderer::renderConnections(renderer(), m_laneNetwork);
+                });
             }
         }
 
         if (!editingConnections)
         {
-            m_routeInspector.render(renderer(), m_laneNetwork);
+            m_routeMesh.render(renderer(), [&]()
+            {
+                m_routeInspector.render(renderer(), m_laneNetwork);
+            });
             m_routeInspector.renderImgui();
         }
 
         if (!editingConnections)
         {
-            VehicleRenderer::render(renderer(), m_vehicles, m_laneNetwork);
-            m_endpointEditor.render(renderer(), m_laneNetwork, m_demand, settings.mode);
+            m_vehicleMesh.render(renderer(), [&]()
+            {
+                VehicleRenderer::render(renderer(), m_vehicles, m_laneNetwork);
+            });
+            m_endpointMesh.render(renderer(), [&]()
+            {
+                m_endpointEditor.render(renderer(), m_laneNetwork, m_demand, settings.mode);
+            });
             m_endpointEditor.renderImgui(m_demand, m_vehicles, m_laneNetwork, m_simulationPaused, m_simulationSpeed);
         }
 
         m_editor.renderImgui(m_network);
-
-        // Editing can represent asphalt even when a lane is not drivable.
-        std::size_t expectedLanes = 0;
-        for (const auto& segment: m_layout.segments)
-        {
-            expectedLanes += segment.profile.laneCount();
-        }
 
         if (editingConnections)
         {

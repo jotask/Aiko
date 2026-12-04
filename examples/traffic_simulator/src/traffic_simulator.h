@@ -1,5 +1,7 @@
 #pragma once
 
+#include <tuple>
+#include "rendering/traffic_render_cache.h"
 #include "editor/traffic_endpoint_editor.h"
 #include "vehicle/vehicle_renderer.h"
 #include <chrono>
@@ -41,6 +43,17 @@ namespace ts
         std::uint64_t m_laneBuildCount   = 0;
 
         aiko::CameraComponent* m_camera = nullptr;
+
+        // Keyed by actual layout/lane generation counts and visibility settings.
+        CachedPrimitiveMesh<std::tuple<std::uint64_t, bool, bool, bool>> m_roadMesh;
+        CachedPrimitiveMesh<std::uint64_t> m_laneMesh;
+        CachedPrimitiveMesh<std::uint64_t> m_connectionMesh;
+        CachedPrimitiveMesh<std::tuple<bool, float, float, std::uint32_t, bool>> m_gridMesh;
+        DynamicPrimitiveMesh m_editorMesh;
+        DynamicPrimitiveMesh m_connectionEditorMesh;
+        DynamicPrimitiveMesh m_routeMesh;
+        DynamicPrimitiveMesh m_vehicleMesh;
+        DynamicPrimitiveMesh m_endpointMesh;
 
         RoadNetwork m_network;
         RoadLayout m_layout;
