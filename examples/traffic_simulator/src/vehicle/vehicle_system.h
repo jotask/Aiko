@@ -2,6 +2,7 @@
 
 #include "vehicle.h"
 #include "intelligent_driver_model.h"
+#include "driving_speed.h"
 #include "navigation/lane_sampler.h"
 #include "navigation/network_edit_reconciliation.h"
 
@@ -119,7 +120,7 @@ namespace ts
 
         // The spawn position must have room for the entire vehicle and its gap.
         bool canSpawn(const LaneNetwork& network, const LaneId& id, float distance,
-                      float length = Vehicle::DefaultLength) const
+                      float length = Vehicle::DefaultLength, float minimumGap = 2.0f) const
         {
             const auto* lane = network.getLane(id);
             if (!lane || !std::isfinite(distance) || distance < 0.0f || distance > lane->length)
@@ -145,20 +146,22 @@ namespace ts
                     if (key.to == id)
                         separation = std::min(separation, link->length - other.distance + distance);
                 }
-                if (separation < (length + other.length) * 0.5f + m_driver.minimumGap)
+                if (separation < (length + other.length) * 0.5f + std::max(minimumGap, other.driver.minimumGap))
                     return false;
             }
             return true;
         }
 
         bool spawn(TrafficRoute trip, TrafficEndpointId source, TrafficEndpointId receiver,
-                   float desiredSpeed, const LaneNetwork& network)
+                   float desiredSpeed, const LaneNetwork& network,
+                   VehicleType type = VehicleType::Car, DriverStyle style = DriverStyle::Normal)
         {
+            const auto properties = vehicleProperties(type, style);
             if (m_vehicles.size() >= MaxVehicles || trip.route.lanes.empty() ||
                 trip.route.connections.size() + 1 != trip.route.lanes.size() ||
                 !std::isfinite(desiredSpeed) || desiredSpeed <= 0.0f ||
                 !std::isfinite(trip.endDistance) ||
-                !canSpawn(network, trip.route.lanes.front(), trip.startDistance)) return false;
+                !canSpawn(network, trip.route.lanes.front(), trip.startDistance, properties.length, properties.driver.minimumGap)) return false;
             const auto* finalLane = network.getLane(trip.route.lanes.back());
             if (!finalLane || trip.endDistance < 0.0f || trip.endDistance > finalLane->length ||
                 !std::isfinite(trip.route.length) || trip.route.length <= 0.0) return false;
@@ -172,7 +175,9 @@ namespace ts
             const float distance = trip.startDistance;
             m_vehicles.push_back({.id = m_nextId++, .source = source, .receiver = receiver,
                 .trip = std::move(trip), .distance = distance, .speed = 0.0f,
-                .desiredSpeed = desiredSpeed});
+                .desiredSpeed = std::min(desiredSpeed, properties.maximumSpeed),
+                .length = properties.length, .width = properties.width, .type = type, .style = style,
+                .driver = properties.driver, .lateralAcceleration = properties.lateralAcceleration});
             return true;
         }
 
@@ -296,7 +301,7 @@ namespace ts
                 // Do not block a junction if there is no space at its exit.
                 if (const auto* ahead = firstAhead(occupancy, laneKey(next->id), 0.0f, v.id))
                 {
-                    const float required = (v.length + ahead->length) * 0.5f + m_driver.minimumGap;
+                    const float required = (v.length + ahead->length) * 0.5f + v.driver.minimumGap;
                     if (ahead->distance < required) continue;
                 }
                 requests.push_back({link->nodeId, v.id, distance});
@@ -359,7 +364,7 @@ namespace ts
                 {
                     // A leader just beyond our receiver can still occupy it.
                     const float gap = traversed + ahead->distance - local - (v.length + ahead->length) * 0.5f;
-                    consider(gap, ahead->speed, m_driver.minimumGap);
+                    consider(gap, ahead->speed, v.driver.minimumGap);
                 }
                 if (finalLane) break;
                 traversed += std::max(0.0f, end - local);
@@ -435,9 +440,11 @@ namespace ts
             for (const auto& v : m_vehicles)
             {
                 const auto leader = findLeader(v, network, occupancy);
-                const float a = IntelligentDriverModel::acceleration(v.speed, v.desiredSpeed,
-                    leader.gap, leader.speed, m_driver);
-                float nextSpeed = std::clamp(v.speed + a * dt, 0.0f, v.desiredSpeed);
+                const float target = targetDrivingSpeed(v, network);
+                const float a = IntelligentDriverModel::acceleration(v.speed, target,
+                    leader.gap, leader.speed, v.driver);
+                float nextSpeed = std::max(0.0f, v.speed + a * dt);
+                if (v.speed <= target) nextSpeed = std::min(nextSpeed, target);
                 float travel = (v.speed + nextSpeed) * 0.5f * dt;
                 if (travel > leader.travelLimit)
                 {
@@ -460,7 +467,6 @@ namespace ts
             });
         }
 
-        DriverParameters m_driver{};
         Reservations m_reservations;
         std::vector<Vehicle> m_vehicles;
         VehicleId m_nextId = 1;

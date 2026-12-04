@@ -284,7 +284,7 @@ namespace ts
             return false;
         }
 
-        if (it->profile.forwardLaneCount == profile.forwardLaneCount && it->profile.backwardLaneCount == profile.backwardLaneCount && it->profile.laneWidth == profile.laneWidth && it->profile.shoulderWidth == profile.shoulderWidth)
+        if (it->profile.forwardLaneCount == profile.forwardLaneCount && it->profile.backwardLaneCount == profile.backwardLaneCount && it->profile.laneWidth == profile.laneWidth && it->profile.shoulderWidth == profile.shoulderWidth && it->profile.speedLimitKmh == profile.speedLimitKmh)
         {
             return true;
         }

@@ -11,6 +11,7 @@ namespace ts
         uint32_t backwardLaneCount = 1;
         float laneWidth            = 3.5f;
         float shoulderWidth        = 0.5f;
+        float speedLimitKmh        = 50.0f;
 
         constexpr uint32_t laneCount() const
         {
@@ -24,6 +25,8 @@ namespace ts
 
         bool isValid() const
         {
+            if (!aiko::math::isfinite(speedLimitKmh) || speedLimitKmh < 5.0f || speedLimitKmh > 130.0f)
+                return false;
             if (laneCount() == 0)
                 return false;
             if (laneWidth <= 0.0f)

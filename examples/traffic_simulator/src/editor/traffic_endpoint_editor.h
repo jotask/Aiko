@@ -135,7 +135,13 @@ namespace ts
                         ImGui::Checkbox("Enabled",&s.endpoint.enabled);
                         ImGui::SliderFloat("Position",&s.endpoint.fraction,0.0f,1.0f,"%.2f");
                         ImGui::SliderFloat("Interval (s)",&s.interval,0.2f,60.0f);
-                        ImGui::SliderFloat("Desired speed (km/h)",&s.speedKmh,5.0f,100.0f);
+                        ImGui::SliderFloat("Desired speed (km/h)",&s.speedKmh,5.0f,130.0f,"%.2f");
+                        int type = static_cast<int>(s.vehicleType);
+                        if (ImGui::Combo("Vehicle type", &type, "Car\0Van\0Light truck\0"))
+                            s.vehicleType = static_cast<VehicleType>(type);
+                        int style = static_cast<int>(s.driverStyle);
+                        if (ImGui::Combo("Driver style", &style, "Cautious\0Normal\0Assertive\0"))
+                            s.driverStyle = static_cast<DriverStyle>(style);
                         std::string destination = s.destination ? "Receiver " + std::to_string(s.destination) : "Any reachable";
                         if (ImGui::BeginCombo("Destination",destination.c_str()))
                         {

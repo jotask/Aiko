@@ -317,6 +317,7 @@ namespace ts
                     profileChanged |= ImGui::SliderFloat("Lane Width##Selected", &profile.laneWidth, 2.0f, 5.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
 
                     profileChanged |= ImGui::SliderFloat("Shoulder Width##Selected", &profile.shoulderWidth, 0.0f, 3.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+                    profileChanged |= ImGui::SliderFloat("Speed Limit##Selected", &profile.speedLimitKmh, 5.0f, 130.0f, "%.0f km/h", ImGuiSliderFlags_AlwaysClamp);
 
                     profile.forwardLaneCount = static_cast<uint32_t>(forward);
 
@@ -459,6 +460,7 @@ namespace ts
 
             ImGui::SliderFloat("Lane Width", &profile.laneWidth, 2.0f, 5.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderFloat("Shoulder Width", &profile.shoulderWidth, 0.0f, 3.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Speed Limit", &profile.speedLimitKmh, 5.0f, 130.0f, "%.0f km/h", ImGuiSliderFlags_AlwaysClamp);
 
             if (profile.isValid())
             {

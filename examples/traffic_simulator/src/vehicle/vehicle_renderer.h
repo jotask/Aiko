@@ -11,10 +11,11 @@ namespace ts
         template<class Context>
         static void render(Context& ctx, const VehicleSystem& system, const LaneNetwork& network)
         {
-            constexpr aiko::Color body{0.20f, 0.65f, 0.95f, 1.0f};
             constexpr aiko::Color glass{0.08f, 0.18f, 0.28f, 1.0f};
             for (const auto& v : system.vehicles())
             {
+                const aiko::Color body = v.type == VehicleType::Van ? aiko::Color{0.85f, 0.85f, 0.75f, 1.0f} :
+                    v.type == VehicleType::LightTruck ? aiko::Color{0.95f, 0.58f, 0.18f, 1.0f} : aiko::Color{0.20f, 0.65f, 0.95f, 1.0f};
                 const auto pose = VehicleSystem::pose(v, network);
                 if (!pose) continue;
                 const auto p = pose->position;

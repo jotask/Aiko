@@ -1,5 +1,6 @@
 #pragma once
 #include "traffic_endpoint.h"
+#include "vehicle/vehicle_properties.h"
 
 namespace ts
 {
@@ -11,5 +12,7 @@ namespace ts
         float elapsed = 0.0f;
         TrafficEndpointId destination = 0; // 0 = any reachable receiver
         std::uint64_t spawned = 0;
+        VehicleType vehicleType = VehicleType::Car;
+        DriverStyle driverStyle = DriverStyle::Normal;
     };
 }

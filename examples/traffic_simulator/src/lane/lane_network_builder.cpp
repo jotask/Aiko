@@ -97,6 +97,7 @@ namespace ts
         lane.endNodeId = backward ? segment.startId : segment.endId;
 
         lane.width = profile.laneWidth;
+        lane.speedLimit = profile.speedLimitKmh / 3.6f;
 
         lane.samples.reserve(samples.size());
 

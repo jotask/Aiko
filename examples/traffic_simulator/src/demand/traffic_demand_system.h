@@ -54,7 +54,8 @@ namespace ts
                 if (vehicles.vehicles().size() >= VehicleSystem::MaxVehicles) continue;
                 const auto* lane = network.getLane(s.endpoint.lane);
                 const float origin = s.endpoint.fraction * lane->length;
-                if (!vehicles.canSpawn(network, s.endpoint.lane, origin)) continue;
+                const auto properties = vehicleProperties(s.vehicleType, s.driverStyle);
+                if (!vehicles.canSpawn(network, s.endpoint.lane, origin, properties.length, properties.driver.minimumGap)) continue;
                 // Shuffle receiver indices, then take the first reachable one.
                 std::vector<std::size_t> candidates;
                 for (std::size_t i = 0; i < m_receivers.size(); ++i)
@@ -68,7 +69,7 @@ namespace ts
                     const auto& r = m_receivers[index].endpoint;
                     auto trip = findTrafficRoute(m_graph, network, s.endpoint, r);
                     if (!trip) continue;
-                    if (vehicles.spawn(std::move(*trip), s.endpoint.id, r.id, s.speedKmh / 3.6f, network)) ++s.spawned;
+                    if (vehicles.spawn(std::move(*trip), s.endpoint.id, r.id, s.speedKmh / 3.6f, network, s.vehicleType, s.driverStyle)) ++s.spawned;
                     break;
                 }
             }

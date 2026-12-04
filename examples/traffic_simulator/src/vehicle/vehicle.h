@@ -1,5 +1,6 @@
 #pragma once
 #include "vehicle_types.h"
+#include "vehicle_properties.h"
 #include "navigation/traffic_route.h"
 
 namespace ts
@@ -21,5 +22,9 @@ namespace ts
         float acceleration = 0.0f;
         float length = DefaultLength;
         float width = DefaultWidth;
+        VehicleType type = VehicleType::Car;
+        DriverStyle style = DriverStyle::Normal;
+        DriverParameters driver{};
+        float lateralAcceleration = 2.5f;
     };
 }
