@@ -13,5 +13,6 @@ namespace ts
     {
     public:
         static void render(aiko::RenderContext& ctx, const LaneNetwork& network);
+        static void renderConnections(aiko::RenderContext& ctx, const LaneNetwork& network);
     };
 }

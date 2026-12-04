@@ -169,6 +169,74 @@ namespace ts
             ImGui::TextDisabled("Deleting a node removes connected roads.");
         }
 
+        if (ImGui::CollapsingHeader("Lane Connections", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            auto& settings =
+                m_settings.laneConnectionSettings;
+
+            ImGui::Checkbox(
+                "Show Connections",
+                &m_settings.showLaneConnections);
+
+            ImGui::SeparatorText("Allowed Movements");
+
+            ImGui::Checkbox(
+                "Straight",
+                &settings.allowStraight);
+
+            ImGui::Checkbox(
+                "Left Turns",
+                &settings.allowLeftTurns);
+
+            ImGui::Checkbox(
+                "Right Turns",
+                &settings.allowRightTurns);
+
+            ImGui::Checkbox(
+                "U-Turns",
+                &settings.allowUTurns);
+
+            ImGui::SeparatorText("Geometry");
+
+            ImGui::SliderFloat(
+                "Connection Handle Scale",
+                &settings.handleScale,
+                0.25f,
+                2.0f,
+                "%.2f",
+                ImGuiSliderFlags_AlwaysClamp);
+
+            ImGui::SliderFloat(
+                "Connection Sample Spacing",
+                &settings.sampleSpacing,
+                0.1f,
+                1.0f,
+                "%.2f m",
+                ImGuiSliderFlags_AlwaysClamp);
+
+            ImGui::Checkbox(
+                "Validate Junction Containment",
+                &settings.validateJunctionContainment);
+
+            ImGui::SeparatorText("Turn Classification");
+
+            ImGui::SliderFloat(
+                "Straight Angle Threshold",
+                &settings.straightAngleThreshold,
+                5.0f,
+                60.0f,
+                "%.1f deg",
+                ImGuiSliderFlags_AlwaysClamp);
+
+            ImGui::SliderFloat(
+                "U-Turn Angle Threshold",
+                &settings.uTurnAngleThreshold,
+                120.0f,
+                180.0f,
+                "%.1f deg",
+                ImGuiSliderFlags_AlwaysClamp);
+        }
+
         if (ImGui::CollapsingHeader("Selected Road", ImGuiTreeNodeFlags_DefaultOpen))
         {
             const RoadSegment* segment =

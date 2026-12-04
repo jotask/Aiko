@@ -1,5 +1,7 @@
 #include "lane_network_builder.h"
 
+#include "lane_connection_builder.h"
+
 #include <cmath>
 #include <utility>
 
@@ -11,7 +13,8 @@ namespace ts
     }
 
     LaneNetwork LaneNetworkBuilder::build(
-        const RoadLayout& layout)
+        const RoadLayout& layout,
+        const LaneConnectionSettings& settings)
     {
         LaneNetwork network;
 
@@ -47,6 +50,8 @@ namespace ts
                 }
             }
         }
+
+        LaneConnectionBuilder::build(network, layout, settings);
 
         return network;
     }

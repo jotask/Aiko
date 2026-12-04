@@ -4,6 +4,7 @@
 #include "road/road_render_settings.h"
 #include "road_editor_types.h"
 #include "road/road_curve.h"
+#include "lane/lane_connection_settings.h"
 
 namespace ts
 {
@@ -45,6 +46,9 @@ namespace ts
         float controlHandlePickRadiusPixels = 12.0f;
 
         bool showLaneNetwork = true;
+
+        bool showLaneConnections = true;
+        LaneConnectionSettings laneConnectionSettings;
     };
 
 }

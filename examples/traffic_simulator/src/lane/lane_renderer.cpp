@@ -172,4 +172,110 @@ namespace ts
             renderArrow(ctx, lane, color);
         }
     }
+
+    void LaneRenderer::renderConnections(
+    aiko::RenderContext& ctx,
+    const LaneNetwork& network)
+{
+    constexpr float ConnectionDepth = 0.09f;
+    constexpr float ConnectionArrowDepth = 0.095f;
+
+    constexpr aiko::Color StraightColor =
+        {0.25f, 0.90f, 0.45f, 1.0f};
+
+    constexpr aiko::Color LeftColor =
+        {0.85f, 0.35f, 0.95f, 1.0f};
+
+    constexpr aiko::Color RightColor =
+        {0.25f, 0.80f, 1.0f, 1.0f};
+
+    constexpr aiko::Color UTurnColor =
+        {1.0f, 0.65f, 0.15f, 1.0f};
+
+    for (const LaneConnection& connection :
+         network.connections())
+    {
+        if (connection.samples.size() < 2)
+        {
+            continue;
+        }
+
+        aiko::Color color = StraightColor;
+
+        switch (connection.turnType)
+        {
+            case LaneTurnType::Straight:
+                color = StraightColor;
+                break;
+
+            case LaneTurnType::Left:
+                color = LeftColor;
+                break;
+
+            case LaneTurnType::Right:
+                color = RightColor;
+                break;
+
+            case LaneTurnType::UTurn:
+                color = UTurnColor;
+                break;
+        }
+
+        for (size_t i = 1;
+             i < connection.samples.size();
+             ++i)
+        {
+            ctx.drawLine(
+                toPosition(
+                    connection.samples[i - 1].position,
+                    ConnectionDepth),
+
+                toPosition(
+                    connection.samples[i].position,
+                    ConnectionDepth),
+
+                color);
+        }
+
+        // Draw an arrow around the middle of the connection.
+        const LaneSample& sample =
+            connection.samples[
+                connection.samples.size() / 2];
+
+        const aiko::vec2 normal = {
+            -sample.tangent.y,
+             sample.tangent.x
+        };
+
+        const float arrowLength =
+            std::min(0.65f, connection.length * 0.2f);
+
+        const float arrowWidth =
+            std::min(0.3f, arrowLength * 0.5f);
+
+        const auto tip =
+            sample.position +
+            sample.tangent * arrowLength;
+
+        const auto base =
+            sample.position -
+            sample.tangent * arrowLength;
+
+        const auto left =
+            base + normal * arrowWidth;
+
+        const auto right =
+            base - normal * arrowWidth;
+
+        ctx.drawLine(
+            toPosition(left, ConnectionArrowDepth),
+            toPosition(tip, ConnectionArrowDepth),
+            color);
+
+        ctx.drawLine(
+            toPosition(right, ConnectionArrowDepth),
+            toPosition(tip, ConnectionArrowDepth),
+            color);
+    }
+}
 }

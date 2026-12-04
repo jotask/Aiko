@@ -47,16 +47,42 @@ namespace ts
 
     void TrafficSimulator::render()
     {
-        m_layout = RoadLayoutBuilder::build(m_network, m_editor.settings().junctionCornerRadius);
-        m_laneNetwork = LaneNetworkBuilder::build(m_layout);
+        const RoadEditorSettings& settings =
+            m_editor.settings();
+
+        m_layout = RoadLayoutBuilder::build(
+            m_network,
+            settings.junctionCornerRadius);
+
+        m_laneNetwork = LaneNetworkBuilder::build(
+            m_layout,
+            settings.laneConnectionSettings);
 
         m_editor.renderGrid(renderer());
-        RoadRenderer::render(renderer(), m_network, m_layout, m_editor.settings().renderSettings);
-        m_editor.render(renderer(), m_network, m_layout);
 
-        if (m_editor.settings().showLaneNetwork)
+        RoadRenderer::render(
+            renderer(),
+            m_network,
+            m_layout,
+            settings.renderSettings);
+
+        m_editor.render(
+            renderer(),
+            m_network,
+            m_layout);
+
+        if (settings.showLaneNetwork)
         {
-            LaneRenderer::render(renderer(), m_laneNetwork);
+            LaneRenderer::render(
+                renderer(),
+                m_laneNetwork);
+        }
+
+        if (settings.showLaneConnections)
+        {
+            LaneRenderer::renderConnections(
+                renderer(),
+                m_laneNetwork);
         }
 
         m_editor.renderImgui(m_network);
