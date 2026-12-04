@@ -44,15 +44,9 @@ namespace ts
                 if (s.elapsed < interval) continue;
                 s.elapsed = 0.0f; // no burst after a blocked spawn
                 if (vehicles.vehicles().size() >= VehicleSystem::MaxVehicles) continue;
-                // Avoid spawning directly on another vehicle on the same lane.
                 const auto* lane = network.getLane(s.endpoint.lane);
                 const float origin = s.endpoint.fraction * lane->length;
-                const bool occupied = std::any_of(vehicles.vehicles().begin(), vehicles.vehicles().end(), [&](const Vehicle& v)
-                {
-                    return v.part == VehiclePathPart::Lane && v.trip.route.lanes[v.laneIndex] == s.endpoint.lane &&
-                        std::abs(v.distance - origin) < 5.0f;
-                });
-                if (occupied) continue;
+                if (!vehicles.canSpawn(network, s.endpoint.lane, origin)) continue;
                 // Shuffle receiver indices, then take the first reachable one.
                 std::vector<std::size_t> candidates;
                 for (std::size_t i = 0; i < m_receivers.size(); ++i)
@@ -66,7 +60,7 @@ namespace ts
                     const auto& r = m_receivers[index].endpoint;
                     auto trip = findTrafficRoute(m_graph, network, s.endpoint, r);
                     if (!trip) continue;
-                    if (vehicles.spawn(std::move(*trip), s.endpoint.id, r.id, s.speedKmh / 3.6f)) ++s.spawned;
+                    if (vehicles.spawn(std::move(*trip), s.endpoint.id, r.id, s.speedKmh / 3.6f, network)) ++s.spawned;
                     break;
                 }
             }

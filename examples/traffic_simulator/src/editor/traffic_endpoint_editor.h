@@ -94,6 +94,16 @@ namespace ts
             ImGui::Checkbox("Pause simulation", &paused);
             ImGui::SliderFloat("Simulation speed", &timeScale, 0.25f, 4.0f, "%.2fx");
             ImGui::Text("Active vehicles: %zu / %zu",vehicles.vehicles().size(),VehicleSystem::MaxVehicles);
+            std::size_t stopped = 0;
+            float totalSpeed = 0.0f;
+            for (const auto& v : vehicles.vehicles())
+            {
+                totalSpeed += v.speed;
+                if (v.speed < 0.15f) ++stopped;
+            }
+            const float meanSpeed = vehicles.vehicles().empty() ? 0.0f :
+                totalSpeed * 3.6f / static_cast<float>(vehicles.vehicles().size());
+            ImGui::Text("Stopped: %zu | Mean speed: %.1f km/h", stopped, meanSpeed);
             ImGui::Text("Cancelled trips: %llu",static_cast<unsigned long long>(vehicles.cancelled()));
             if (ImGui::Button("Clear vehicles")) vehicles.clear();
             ImGui::SameLine();
@@ -117,7 +127,7 @@ namespace ts
                         ImGui::Checkbox("Enabled",&s.endpoint.enabled);
                         ImGui::SliderFloat("Position",&s.endpoint.fraction,0.0f,1.0f,"%.2f");
                         ImGui::SliderFloat("Interval (s)",&s.interval,0.2f,60.0f);
-                        ImGui::SliderFloat("Speed (km/h)",&s.speedKmh,5.0f,100.0f);
+                        ImGui::SliderFloat("Desired speed (km/h)",&s.speedKmh,5.0f,100.0f);
                         std::string destination = s.destination ? "Receiver " + std::to_string(s.destination) : "Any reachable";
                         if (ImGui::BeginCombo("Destination",destination.c_str()))
                         {

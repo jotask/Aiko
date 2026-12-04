@@ -1,4 +1,5 @@
 #pragma once
+
 #include "vehicle_system.h"
 #include <types/color.h>
 
@@ -28,8 +29,13 @@ namespace ts
                     ctx.drawTriangle({a.x,a.y,z},{b.x,b.y,z},{d.x,d.y,z},color);
                     ctx.drawTriangle({b.x,b.y,z},{c.x,c.y,z},{d.x,d.y,z},color);
                 };
-                rect(2.0f, -2.0f, 0.85f, 0.50f, body);
-                rect(0.95f, 0.15f, 0.65f, 0.51f, glass);
+                rect(v.length * 0.5f, -v.length * 0.5f, v.width * 0.5f, 0.50f, body);
+                rect(v.length * 0.2375f, v.length * 0.0375f, v.width * 0.38f, 0.51f, glass);
+                if (v.acceleration < -0.5f)
+                {
+                    constexpr aiko::Color brake{1.0f, 0.12f, 0.08f, 1.0f};
+                    rect(-v.length * 0.39f, -v.length * 0.49f, v.width * 0.40f, 0.52f, brake);
+                }
             }
         }
     };

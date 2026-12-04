@@ -1,9 +1,16 @@
 #pragma once
 
 #include "vehicle.h"
+#include "intelligent_driver_model.h"
 #include "navigation/lane_sampler.h"
+
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <map>
+#include <optional>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace ts
@@ -12,28 +19,84 @@ namespace ts
     {
     public:
         static constexpr std::size_t MaxVehicles = 1000;
+        static constexpr float MaxStep = 0.05f;
         const std::vector<Vehicle>& vehicles() const { return m_vehicles; }
         std::uint64_t cancelled() const { return m_cancelled; }
-        void clear() { m_cancelled += m_vehicles.size(); m_vehicles.clear(); }
+        void clear()
+        {
+            m_cancelled += m_vehicles.size();
+            m_vehicles.clear();
+            m_reservations.clear();
+        }
 
-        bool spawn(TrafficRoute trip, TrafficEndpointId source, TrafficEndpointId receiver, float speed)
+        // The spawn position must have room for the entire vehicle and its gap.
+        bool canSpawn(const LaneNetwork& network, const LaneId& id, float distance,
+                      float length = Vehicle::DefaultLength) const
+        {
+            const auto* lane = network.getLane(id);
+            if (!lane || !std::isfinite(distance) || distance < 0.0f || distance > lane->length)
+                return false;
+            for (const auto& other : m_vehicles)
+            {
+                float separation = Infinity;
+                if (other.part == VehiclePathPart::Lane)
+                {
+                    if (other.trip.route.lanes[other.laneIndex] == id)
+                        separation = std::abs(other.distance - distance);
+                    // A car just beyond an incoming/outgoing connection can still
+                    // have its rear/front at the junction mouth. Adjacent path
+                    // checks below and reservations cover the connection itself.
+                }
+                else
+                {
+                    const auto& key = other.trip.route.connections[other.laneIndex];
+                    const auto* link = network.getConnection(key);
+                    if (!link) continue;
+                    if (key.from == id)
+                        separation = std::min(separation, lane->length - distance + other.distance);
+                    if (key.to == id)
+                        separation = std::min(separation, link->length - other.distance + distance);
+                }
+                if (separation < (length + other.length) * 0.5f + m_driver.minimumGap)
+                    return false;
+            }
+            return true;
+        }
+
+        bool spawn(TrafficRoute trip, TrafficEndpointId source, TrafficEndpointId receiver,
+                   float desiredSpeed, const LaneNetwork& network)
         {
             if (m_vehicles.size() >= MaxVehicles || trip.route.lanes.empty() ||
                 trip.route.connections.size() + 1 != trip.route.lanes.size() ||
-                !std::isfinite(speed) || speed <= 0.0f) return false;
+                !std::isfinite(desiredSpeed) || desiredSpeed <= 0.0f ||
+                !std::isfinite(trip.endDistance) ||
+                !canSpawn(network, trip.route.lanes.front(), trip.startDistance)) return false;
+            const auto* finalLane = network.getLane(trip.route.lanes.back());
+            if (!finalLane || trip.endDistance < 0.0f || trip.endDistance > finalLane->length ||
+                !std::isfinite(trip.route.length) || trip.route.length <= 0.0) return false;
+            for (std::size_t i = 0; i < trip.route.connections.size(); ++i)
+            {
+                const auto& link = trip.route.connections[i];
+                if (link.from != trip.route.lanes[i] || link.to != trip.route.lanes[i+1] ||
+                    !network.getLane(link.from) || !network.getConnection(link)) return false;
+            }
+            if (trip.route.lanes.size() == 1 && trip.endDistance <= trip.startDistance) return false;
             const float distance = trip.startDistance;
             m_vehicles.push_back({.id = m_nextId++, .source = source, .receiver = receiver,
-                .trip = std::move(trip), .distance = distance, .speed = speed});
+                .trip = std::move(trip), .distance = distance, .speed = 0.0f,
+                .desiredSpeed = desiredSpeed});
             return true;
         }
 
         static std::optional<LaneSample> pose(const Vehicle& v, const LaneNetwork& network)
         {
+            if (v.laneIndex >= v.trip.route.lanes.size()) return std::nullopt;
             if (v.part == VehiclePathPart::Lane)
             {
                 const auto* lane = network.getLane(v.trip.route.lanes[v.laneIndex]);
                 return lane ? LaneSampler::sample(lane->samples, v.distance) : std::nullopt;
             }
+            if (v.laneIndex >= v.trip.route.connections.size()) return std::nullopt;
             const auto* link = network.getConnection(v.trip.route.connections[v.laneIndex]);
             return link ? LaneSampler::sample(link->samples, v.distance) : std::nullopt;
         }
@@ -42,25 +105,204 @@ namespace ts
         void update(float dt, const LaneNetwork& network, Arrival&& arrival)
         {
             if (!std::isfinite(dt) || dt <= 0.0f) return;
-            std::erase_if(m_vehicles, [&](Vehicle& v)
-            {
-                const auto result = advance(v, dt * v.speed, network);
-                if (result == Result::Arrived) arrival(v.receiver);
-                if (result == Result::Invalid) ++m_cancelled;
-                return result != Result::Moving;
-            });
+            // Fixed upper bound on the integration interval, including time scaling.
+            dt = std::min(dt, 0.5f);
+            const int steps = std::max(1, static_cast<int>(std::ceil(dt / MaxStep)));
+            const float step = dt / static_cast<float>(steps);
+            for (int i = 0; i < steps; ++i) tick(step, network, arrival);
         }
 
     private:
+        static constexpr float Infinity = std::numeric_limits<float>::infinity();
+        static constexpr float LookAhead = 150.0f;
+        static constexpr float RequestDistance = 10.0f;
+        static constexpr float StopLineMargin = 0.25f;
+        using LaneKey = std::tuple<SegmentId, LaneDirection, unsigned int>;
+        using PathKey = std::tuple<bool, LaneKey, LaneKey>;
+        static LaneKey key(const LaneId& id) { return {id.segmentId, id.direction, id.index}; }
+        static PathKey laneKey(const LaneId& id) { return {false, key(id), key(id)}; }
+        static PathKey connectionKey(const LaneConnectionId& id) { return {true, key(id.from), key(id.to)}; }
+
+        struct Occupant
+        {
+            VehicleId id;
+            float distance;
+            float speed;
+            float length;
+        };
+        using Occupancy = std::map<PathKey, std::vector<Occupant>>;
+        using Reservations = std::map<NodeId, VehicleId>;
+        struct Leader
+        {
+            float gap = Infinity;
+            float speed = 0.0f;
+            float travelLimit = Infinity;
+        };
+        struct Motion { float speed = 0.0f; float distance = 0.0f; };
         enum class Result { Moving, Arrived, Invalid };
+
+        Occupancy makeOccupancy() const
+        {
+            Occupancy result;
+            for (const auto& v : m_vehicles)
+            {
+                const auto path = v.part == VehiclePathPart::Lane ?
+                    laneKey(v.trip.route.lanes[v.laneIndex]) :
+                    connectionKey(v.trip.route.connections[v.laneIndex]);
+                result[path].push_back({v.id, v.distance, v.speed, v.length});
+            }
+            for (auto& [path, cars] : result)
+            {
+                (void)path;
+                std::sort(cars.begin(), cars.end(), [](const auto& a, const auto& b)
+                {
+                    return std::tie(a.distance, a.id) < std::tie(b.distance, b.id);
+                });
+            }
+            return result;
+        }
+
+        static const Occupant* firstAhead(const Occupancy& occupancy, const PathKey& path,
+                                         float distance, VehicleId self)
+        {
+            const auto it = occupancy.find(path);
+            if (it == occupancy.end()) return nullptr;
+            const auto& cars = it->second;
+            auto car = std::lower_bound(cars.begin(), cars.end(), distance,
+                [](const Occupant& a, float d) { return a.distance < d; });
+            while (car != cars.end() && car->id == self) ++car;
+            return car == cars.end() ? nullptr : &*car;
+        }
+
+        // One owner per junction, including the time needed for the rear bumper
+        // to clear the outgoing mouth. This is intentionally more conservative
+        // than a full conflict matrix or priority/signalling system.
+        Reservations reserveJunctions(const LaneNetwork& network, const Occupancy& occupancy) const
+        {
+            Reservations result;
+            struct Request { NodeId node; VehicleId id; float distance; };
+            std::vector<Request> requests;
+            for (const auto& v : m_vehicles)
+            {
+                const auto& route = v.trip.route;
+                if (v.part == VehiclePathPart::Connection)
+                {
+                    if (const auto* link = network.getConnection(route.connections[v.laneIndex]))
+                        result.try_emplace(link->nodeId, v.id);
+                    continue;
+                }
+                if (v.laneIndex > 0 && v.distance < v.length * 0.5f + StopLineMargin)
+                {
+                    if (const auto* previous = network.getConnection(route.connections[v.laneIndex - 1]))
+                        result.try_emplace(previous->nodeId, v.id);
+                }
+                if (v.laneIndex >= route.connections.size()) continue;
+                const auto* lane = network.getLane(route.lanes[v.laneIndex]);
+                const auto* link = network.getConnection(route.connections[v.laneIndex]);
+                const auto* next = network.getLane(route.lanes[v.laneIndex + 1]);
+                if (!lane || !link || !next) continue;
+                const float distance = lane->length - v.distance;
+                if (distance > RequestDistance) continue;
+                // Only the first car of each approach can request admission.
+                if (firstAhead(occupancy, laneKey(lane->id), v.distance, v.id)) continue;
+                // Do not block a junction if there is no space at its exit.
+                if (const auto* ahead = firstAhead(occupancy, laneKey(next->id), 0.0f, v.id))
+                {
+                    const float required = (v.length + ahead->length) * 0.5f + m_driver.minimumGap;
+                    if (ahead->distance < required) continue;
+                }
+                requests.push_back({link->nodeId, v.id, distance});
+            }
+            // Retain a previous grant while its owner is still eligible. This
+            // avoids switching back and forth every simulation substep.
+            for (const auto& request : requests)
+            {
+                const auto previous = m_reservations.find(request.node);
+                if (previous != m_reservations.end() && previous->second == request.id)
+                    result.try_emplace(request.node, request.id);
+            }
+            // Deterministic arbitration: oldest active trip first, then distance.
+            // This is a test policy, not real-world right-of-way.
+            std::sort(requests.begin(), requests.end(), [](const auto& a, const auto& b)
+            {
+                return std::tie(a.id, a.distance) < std::tie(b.id, b.distance);
+            });
+            for (const auto& request : requests) result.try_emplace(request.node, request.id);
+            return result;
+        }
+
+        Leader findLeader(const Vehicle& v, const LaneNetwork& network, const Occupancy& occupancy) const
+        {
+            Leader leader;
+            const auto& route = v.trip.route;
+            std::size_t index = v.laneIndex;
+            auto part = v.part;
+            float local = v.distance;
+            float traversed = 0.0f;
+            bool firstPart = true;
+            const auto consider = [&](float gap, float speed, float minClearance)
+            {
+                if (gap < leader.gap) { leader.gap = gap; leader.speed = speed; }
+                // An independent hard limit uses the old snapshot, not an
+                // optimistic prediction that the leading vehicle will move.
+                leader.travelLimit = std::min(leader.travelLimit, std::max(0.0f, gap - minClearance));
+            };
+            while (index < route.lanes.size() && traversed < LookAhead)
+            {
+                const bool onLane = part == VehiclePathPart::Lane;
+                const bool finalLane = onLane && index + 1 == route.lanes.size();
+                float end = 0.0f;
+                PathKey path{};
+                if (onLane)
+                {
+                    const auto* lane = network.getLane(route.lanes[index]);
+                    if (!lane) { leader.travelLimit = 0.0f; break; }
+                    end = finalLane ? v.trip.endDistance : lane->length;
+                    path = laneKey(lane->id);
+                }
+                else
+                {
+                    const auto* link = network.getConnection(route.connections[index]);
+                    if (!link) { leader.travelLimit = 0.0f; break; }
+                    end = link->length;
+                    path = connectionKey(link->id);
+                }
+                if (const auto* ahead = firstAhead(occupancy, path, local, v.id))
+                {
+                    // A leader just beyond our receiver can still occupy it.
+                    const float gap = traversed + ahead->distance - local - (v.length + ahead->length) * 0.5f;
+                    consider(gap, ahead->speed, m_driver.minimumGap);
+                }
+                if (finalLane) break;
+                traversed += std::max(0.0f, end - local);
+                if (onLane)
+                {
+                    const auto* link = network.getConnection(route.connections[index]);
+                    if (!link) { leader.travelLimit = 0.0f; break; }
+                    const auto grant = m_reservations.find(link->nodeId);
+                    // A grant only authorizes the immediate upcoming connection.
+                    // Never cross a second junction in the same substep.
+                    if (!firstPart || grant == m_reservations.end() || grant->second != v.id)
+                    {
+                        consider(traversed - v.length * 0.5f, 0.0f, StopLineMargin);
+                        break;
+                    }
+                    part = VehiclePathPart::Connection;
+                }
+                else { part = VehiclePathPart::Lane; ++index; }
+                local = 0.0f;
+                firstPart = false;
+            }
+            return leader;
+        }
+
         static Result advance(Vehicle& v, float remaining, const LaneNetwork& network)
         {
             const auto& route = v.trip.route;
-            // Each loop consumes distance or advances to the next path part.
             while (v.laneIndex < route.lanes.size())
             {
-                float limit = 0.0f;
                 const bool finalLane = v.laneIndex + 1 == route.lanes.size();
+                float limit = 0.0f;
                 if (v.part == VehiclePathPart::Lane)
                 {
                     const auto* lane = network.getLane(route.lanes[v.laneIndex]);
@@ -75,6 +317,11 @@ namespace ts
                 }
                 if (!std::isfinite(limit) || limit < v.distance) return Result::Invalid;
                 const float available = limit - v.distance;
+                // With zero movement, stay on the current part (unless already
+                // at the final receiver). In particular do not enter a locked
+                // junction from a spawn exactly at the end of its lane.
+                if (remaining <= 0.0f && !(v.part == VehiclePathPart::Lane && finalLane && available == 0.0f))
+                    return Result::Moving;
                 if (remaining < available)
                 {
                     v.distance += remaining;
@@ -88,6 +335,45 @@ namespace ts
             }
             return Result::Invalid;
         }
+
+        template<class Arrival>
+        void tick(float dt, const LaneNetwork& network, Arrival& arrival)
+        {
+            const auto occupancy = makeOccupancy();
+            m_reservations = reserveJunctions(network, occupancy);
+            std::vector<Motion> motions;
+            motions.reserve(m_vehicles.size());
+            // Read only the old state until all decisions have been calculated.
+            for (const auto& v : m_vehicles)
+            {
+                const auto leader = findLeader(v, network, occupancy);
+                const float a = IntelligentDriverModel::acceleration(v.speed, v.desiredSpeed,
+                    leader.gap, leader.speed, m_driver);
+                float nextSpeed = std::clamp(v.speed + a * dt, 0.0f, v.desiredSpeed);
+                float travel = (v.speed + nextSpeed) * 0.5f * dt;
+                if (travel > leader.travelLimit)
+                {
+                    travel = leader.travelLimit;
+                    // Hard safety guard may brake more strongly than IDM.
+                    nextSpeed = std::min(nextSpeed, travel / dt);
+                }
+                motions.push_back({nextSpeed, travel});
+            }
+            std::size_t i = 0;
+            std::erase_if(m_vehicles, [&](Vehicle& v)
+            {
+                const auto motion = motions[i++];
+                v.acceleration = (motion.speed - v.speed) / dt;
+                v.speed = motion.speed;
+                const auto result = advance(v, motion.distance, network);
+                if (result == Result::Arrived) arrival(v.receiver);
+                if (result == Result::Invalid) ++m_cancelled;
+                return result != Result::Moving;
+            });
+        }
+
+        DriverParameters m_driver{};
+        Reservations m_reservations;
         std::vector<Vehicle> m_vehicles;
         VehicleId m_nextId = 1;
         std::uint64_t m_cancelled = 0;

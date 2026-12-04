@@ -6,6 +6,9 @@ namespace ts
 {
     struct Vehicle
     {
+        static constexpr float DefaultLength = 4.0f;
+        static constexpr float DefaultWidth = 1.7f;
+
         VehicleId id = 0;
         TrafficEndpointId source = 0;
         TrafficEndpointId receiver = 0;
@@ -13,6 +16,10 @@ namespace ts
         std::size_t laneIndex = 0;
         VehiclePathPart part = VehiclePathPart::Lane;
         float distance = 0.0f;
-        float speed = 0.0f; // metres per second
+        float speed = 0.0f; // current speed, m/s
+        float desiredSpeed = 8.33f;
+        float acceleration = 0.0f;
+        float length = DefaultLength;
+        float width = DefaultWidth;
     };
 }
