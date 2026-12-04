@@ -27,6 +27,11 @@ namespace aiko
 
     void RenderContext::drawLine(const vec3& start, const vec3& end, const Color& color)
     {
+        if (m_primitiveBatch)
+        {
+            m_primitiveBatch->line(start, end, color);
+            return;
+        }
         m_renderSystem->renderLine(start, end, color);
     }
 
@@ -37,12 +42,27 @@ namespace aiko
 
     void RenderContext::drawCircle(const vec3& pos, const vec3& size, const uint segments, const Color& color)
     {
+        if (m_primitiveBatch)
+        {
+            m_primitiveBatch->circle(pos, size, segments, color);
+            return;
+        }
         m_renderSystem->renderCircle(pos, size, segments, color);
     }
 
     void RenderContext::drawTriangle(const vec3& a, const vec3& b, const vec3& c, const Color& color)
     {
+        if (m_primitiveBatch)
+        {
+            m_primitiveBatch->triangle(a, b, c, color);
+            return;
+        }
         m_renderSystem->renderTriangle(a, b, c, color);
+    }
+
+    void RenderContext::drawPrimitiveBatch(const PrimitiveBatch& batch)
+    {
+        m_renderSystem->renderPrimitiveBatch(batch);
     }
 
     void RenderContext::drawMesh(const Transform& transform, const Mesh& mesh, const Material& material)

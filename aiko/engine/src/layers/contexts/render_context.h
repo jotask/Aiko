@@ -1,5 +1,6 @@
 #pragma once
 
+#include "primitive_batch.h"
 #include <aiko_types.h>
 #include <math/math.h>
 #include <types/color.h>
@@ -28,6 +29,23 @@ namespace aiko
     class RenderContext
     {
     public:
+        // Capture existing immediate primitives into a reusable CPU mesh.
+        // Other drawing APIs retain their existing behavior.
+        template<class Build>
+        void capturePrimitives(PrimitiveBatch& batch, Build&& build)
+        {
+            batch.clear();
+            struct Restore
+            {
+                PrimitiveBatch*& slot;
+                PrimitiveBatch* previous;
+                ~Restore() { slot = previous; }
+            } restore{m_primitiveBatch, m_primitiveBatch};
+            m_primitiveBatch = &batch;
+            build();
+        }
+        void drawPrimitiveBatch(const PrimitiveBatch& batch);
+
         void drawGrid(vec3 pos, vec3 size, ivec2 resolution, Color color);
         void drawPoint(const vec3& pos, const Color& color);
         void drawLine(const vec3& start, const vec3& end, const Color& color);
@@ -58,6 +76,7 @@ namespace aiko
 
         explicit RenderContext(SystemConnector& connector);
 
+        PrimitiveBatch* m_primitiveBatch = nullptr;
         RenderSystem* m_renderSystem = nullptr;
         PostProcessSystem* m_postProcessSystem = nullptr;
     };

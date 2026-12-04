@@ -1,3 +1,5 @@
+#include <intrumentor/profiler.h>
+#include "layers/contexts/primitive_batch.h"
 #include "render_system.h"
 
 #include <aiko_types.h>
@@ -26,6 +28,21 @@ namespace aiko
     Material& RenderSystem::resolvePrimitiveMaterial(Material* material)
     {
         return (material == nullptr) ? m_materialPrimitives : *material;
+    }
+
+    void RenderSystem::renderPrimitiveBatch(const PrimitiveBatch& batch)
+    {
+        AIKO_ZONE_NAMED("RenderSystem::renderPrimitiveBatch");
+        Transform transform;
+        for (const auto& chunk : batch.chunks())
+        {
+            if (chunk.mesh.m_indices.empty()) continue;
+            Material material = makePrimitiveMaterial(WHITE);
+            material.m_useVertexColor = true;
+            material.m_renderState.blend = chunk.translucent;
+            material.m_renderState.depthWrite = !chunk.translucent;
+            m_renderModule->submitTransient(transform, material, chunk.mesh, chunk.topology);
+        }
     }
 
     void RenderSystem::renderPoint(vec3 pos, Color color)
