@@ -8,6 +8,7 @@
 #include "road/road_layout_builder.h"
 
 #include "road/demo_road_network.h"
+#include "demand/demo_traffic_demand.h"
 #include <components/camera_component.h>
 #include <components/mesh_component.h>
 
@@ -26,6 +27,8 @@ namespace ts
         m_camera->getCamera().target   = {0.0f, 0.0f, 0.0f};
 
         buildDemoRoadNetwork(m_network);
+        rebuildNetworksIfNeeded();
+        buildDemoTrafficDemand(m_network, m_laneNetwork, m_demand);
     }
 
     void TrafficSimulator::update()
