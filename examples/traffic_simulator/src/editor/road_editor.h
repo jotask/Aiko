@@ -1,9 +1,11 @@
 #pragma once
 
 #include "road/road_network.h"
+#include "road_construction_point.h"
 #include "road_editor_settings.h"
 
 #include <cstdint>
+#include <optional>
 
 namespace aiko
 {
@@ -32,12 +34,20 @@ namespace ts
         NodeId findHoveredNode(const RoadNetwork& network, aiko::vec2 screenPosition, const aiko::Camera& camera, aiko::ivec2 viewportSize) const;
         aiko::vec2 snapToGrid(aiko::vec2 position) const;
 
+        void updateConstruction(const aiko::InputContext& input, RoadNetwork& network);
+        void renderConstructionPreview(aiko::RenderContext& ctx, const RoadNetwork& network) const;
+        RoadConstructionPoint resolveConstructionPoint(const RoadNetwork& network, aiko::vec2 position) const;
+        bool commitConstruction(RoadNetwork& network);
+        void cancelConstruction();
+        bool isConstructionValid(const RoadNetwork& network) const;
+
         RoadEditorSettings m_settings;
 
         NodeId m_hoveredNodeId = InvalidNodeId;
         NodeId m_selectedNodeId = InvalidNodeId;
         NodeId m_draggedNodeId = InvalidNodeId;
-        NodeId m_roadStartNodeId = InvalidNodeId;
+        std::optional<RoadConstructionPoint> m_constructionStart;
+        std::optional<RoadConstructionPoint> m_constructionEnd;
         aiko::vec2 m_mouseWorldPosition = {0.0f};
         aiko::vec2 m_dragOffset = {0.0f};
         bool m_isDragging = false;

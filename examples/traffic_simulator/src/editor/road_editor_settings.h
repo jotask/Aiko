@@ -23,6 +23,11 @@ namespace ts
         bool showGrid = true;
 
         RoadRenderSettings renderSettings;
+
+        bool continuousConstruction = true;
+        float minimumRoadLength = 2.0f;
+        bool showRoadPreview = true;
+        bool showPreviewDimensions = true;
     };
 
 }
