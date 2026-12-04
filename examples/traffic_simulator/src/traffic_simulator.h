@@ -1,5 +1,9 @@
 #pragma once
 
+#include "editor/traffic_endpoint_editor.h"
+#include "vehicle/vehicle_renderer.h"
+#include <chrono>
+
 #include "editor/lane_connection_editor.h"
 #include "editor/road_editor.h"
 #include "lane/lane_network.h"
@@ -41,6 +45,12 @@ namespace ts
         RoadNetwork m_network;
         RoadLayout m_layout;
         LaneNetwork m_laneNetwork;
+        VehicleSystem m_vehicles;
+        TrafficDemandSystem m_demand;
+        TrafficEndpointEditor m_endpointEditor;
+        bool m_simulationPaused = false;
+        float m_simulationSpeed = 1.0f;
+        std::chrono::steady_clock::time_point m_lastSimulationUpdate{};
         RouteInspector m_routeInspector;
         RoadEditor m_editor;
         TrafficManager m_trafficManager;

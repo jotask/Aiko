@@ -11,6 +11,8 @@ namespace ts
         CreateRoad,
         Delete,
         LaneConnections,
+        PlaceSpawner,
+        PlaceReceiver,
     };
 
 }

@@ -83,7 +83,9 @@ namespace ts
             return;
         }
 
-        if (m_settings.mode == RoadEditorMode::LaneConnections)
+        if (m_settings.mode == RoadEditorMode::LaneConnections ||
+            m_settings.mode == RoadEditorMode::PlaceSpawner ||
+            m_settings.mode == RoadEditorMode::PlaceReceiver)
         {
             return;
         }
@@ -175,6 +177,8 @@ namespace ts
                 updateDeletion(input, network);
                 break;
 
+            case RoadEditorMode::PlaceSpawner:
+            case RoadEditorMode::PlaceReceiver:
             case RoadEditorMode::LaneConnections:
                 break;
         }
@@ -430,6 +434,14 @@ namespace ts
             {
                 m_settings.mode = RoadEditorMode::LaneConnections;
             }
+            if (ImGui::RadioButton("Place Spawner", m_settings.mode == RoadEditorMode::PlaceSpawner))
+            {
+                m_settings.mode = RoadEditorMode::PlaceSpawner;
+            }
+            if (ImGui::RadioButton("Place Receiver", m_settings.mode == RoadEditorMode::PlaceReceiver))
+            {
+                m_settings.mode = RoadEditorMode::PlaceReceiver;
+            }
         }
 
         if (ImGui::CollapsingHeader("Road Profile", ImGuiTreeNodeFlags_DefaultOpen))
@@ -615,7 +627,9 @@ namespace ts
     void RoadEditor::render(aiko::RenderContext& ctx, const RoadNetwork& network, const RoadLayout& layout)
     {
 
-        if (m_settings.mode == RoadEditorMode::LaneConnections)
+        if (m_settings.mode == RoadEditorMode::LaneConnections ||
+            m_settings.mode == RoadEditorMode::PlaceSpawner ||
+            m_settings.mode == RoadEditorMode::PlaceReceiver)
         {
             return;
         }
