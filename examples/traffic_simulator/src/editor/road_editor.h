@@ -19,10 +19,10 @@ namespace ts
     class RoadEditor
     {
     public:
-        void update(const aiko::InputContext& input, RoadNetwork& network, const aiko::Camera& camera, aiko::ivec2 viewportSize);
+        void update(const aiko::InputContext& input, RoadNetwork& network, aiko::Camera& camera, aiko::ivec2 viewportSize);
         void render(aiko::RenderContext& ctx, const RoadNetwork& network);
         void renderGrid(aiko::RenderContext& ctx) const;
-        void renderImgui();
+        void renderImgui(RoadNetwork& network);
         const RoadEditorSettings& settings() const { return m_settings; }
 
     private:
@@ -41,6 +41,13 @@ namespace ts
         void cancelConstruction();
         bool isConstructionValid(const RoadNetwork& network) const;
 
+        bool updateCamera(const aiko::InputContext& input, aiko::Camera& camera, aiko::ivec2 viewportSize);
+        void updateDeletion(const aiko::InputContext& input, RoadNetwork& network);
+        SegmentId findHoveredSegment(const RoadNetwork& network, aiko::vec2 mouseScreenPosition, const aiko::Camera& camera, aiko::ivec2 viewportSize) const;
+        void renderDeletionPreview(aiko::RenderContext& ctx, const RoadNetwork& network) const;
+        static float distanceToSegmentSquared(aiko::vec2 position, aiko::vec2 start, aiko::vec2 end);
+        void clearNetwork(RoadNetwork& network);
+
         RoadEditorSettings m_settings;
 
         NodeId m_hoveredNodeId = InvalidNodeId;
@@ -54,6 +61,11 @@ namespace ts
 
         aiko::vec2 m_dragStartScreenPosition = {0.0f};
         bool m_mouseWorldValid = false;
+
+        SegmentId m_hoveredSegmentId = InvalidSegmentId;
+
+        aiko::vec2 m_previousMouseScreenPosition = {0.0f};
+        bool m_isPanning = false;
     };
 
 }

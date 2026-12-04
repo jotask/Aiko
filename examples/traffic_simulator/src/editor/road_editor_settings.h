@@ -28,6 +28,14 @@ namespace ts
         float minimumRoadLength = 2.0f;
         bool showRoadPreview = true;
         bool showPreviewDimensions = true;
+
+        float cameraPanSpeed = 1.0f;
+        float cameraZoomSpeed = 0.15f;
+        float cameraMinZoom = 5.0f;
+        float cameraMaxZoom = 250.0f;
+        bool zoomToCursor = true;
+
+        float segmentPickTolerancePixels = 5.0f;
     };
 
 }

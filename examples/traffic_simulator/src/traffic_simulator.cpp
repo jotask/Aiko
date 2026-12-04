@@ -43,7 +43,7 @@ namespace ts
         RoadRenderer::render(renderer(), m_network, m_editor.settings().renderSettings);
         m_editor.render(renderer(), m_network);
 
-        m_editor.renderImgui();
+        m_editor.renderImgui(m_network);
     }
 
 }
