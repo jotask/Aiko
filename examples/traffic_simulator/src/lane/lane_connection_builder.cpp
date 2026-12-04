@@ -367,28 +367,14 @@ namespace ts
 
             const JunctionConnections* stored = traffic.getJunction(junction.nodeId);
 
-            if (stored != nullptr)
+            const bool automatic = stored == nullptr || stored->automatic;
+            const auto contains = [](const auto& definitions, const LaneConnectionId& id)
             {
-                for (const LaneConnectionDefinition& definition: stored->connections)
+                return std::any_of(definitions.begin(), definitions.end(), [&](const auto& definition)
                 {
-                    const Lane* from = network.getLane(definition.id.from);
-                    const Lane* to   = network.getLane(definition.id.to);
-
-                    if (from == nullptr || to == nullptr)
-                    {
-                        continue;
-                    }
-
-                    auto connection = buildManualConnection(*from, *to, junction, settings);
-
-                    if (connection)
-                    {
-                        network.addConnection(std::move(*connection));
-                    }
-                }
-
-                continue;
-            }
+                    return definition.id == id;
+                });
+            };
 
             std::vector<const Lane*> incoming;
             std::vector<const Lane*> outgoing;
@@ -411,6 +397,7 @@ namespace ts
                 }
             }
 
+            if (automatic)
             for (const Lane* from: incoming)
             {
                 const uint32_t incomingLaneCount = countDirectionalLanes(network, from->id);
@@ -421,6 +408,10 @@ namespace ts
                     {
                         continue;
                     }
+
+                    const LaneConnectionId id{.from = from->id, .to = to->id};
+                    if (stored && (contains(stored->disabledOverrides, id) || contains(stored->enabledOverrides, id)))
+                        continue;
 
                     const float angle = calculateTurnAngle(*from, *to);
 
@@ -454,7 +445,20 @@ namespace ts
                 }
             }
 
-            traffic.initializeJunction(junction.nodeId, network.connections());
+            // Explicit additions bypass automatic turn selection, but still
+            // use the existing manual geometry validation.
+            if (stored)
+            {
+                for (const auto& definition : stored->enabledOverrides)
+                {
+                    const auto* from = network.getLane(definition.id.from);
+                    const auto* to = network.getLane(definition.id.to);
+                    if (!from || !to) continue;
+                    if (auto connection = buildManualConnection(*from, *to, junction, settings))
+                        network.addConnection(std::move(*connection));
+                }
+            }
+            traffic.refreshJunction(junction.nodeId, network.connections());
         }
     }
 }

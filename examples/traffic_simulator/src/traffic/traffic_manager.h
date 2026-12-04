@@ -23,7 +23,8 @@ namespace ts
 
         const JunctionConnections* getJunction(NodeId nodeId) const;
 
-        bool initializeJunction(NodeId nodeId, std::span<const LaneConnection> generatedConnections);
+        // Refresh the derived editor view without changing the policy revision.
+        void refreshJunction(NodeId nodeId, std::span<const LaneConnection> resolvedConnections);
 
         bool addConnection(NodeId nodeId, const LaneConnectionId& id);
 

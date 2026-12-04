@@ -643,7 +643,12 @@ namespace ts
 
         ImGui::Text("Incoming Lanes: %zu", incomingCount);
         ImGui::Text("Outgoing Lanes: %zu", outgoingCount);
-        ImGui::Text("Stored Connections: %zu", storedCount);
+        ImGui::Text("Configured Connections: %zu", storedCount);
+        if (junction)
+        {
+            ImGui::Text("Mode: %s", junction->automatic ? "Automatic + overrides" : "Manual only");
+            ImGui::Text("Overrides: +%zu / -%zu", junction->enabledOverrides.size(), junction->disabledOverrides.size());
+        }
         ImGui::Text("Resolved Connections: %zu", resolvedCount);
 
         if (storedCount > resolvedCount)
@@ -715,13 +720,13 @@ namespace ts
                 m_selectedIncomingLane.reset();
                 m_hoveredOutgoingLane.reset();
 
-                m_statusMessage = "Junction cleared";
+                m_statusMessage = "Junction cleared; automatic connections disabled";
             }
         }
 
         ImGui::SameLine();
 
-        if (ImGui::Button("Regenerate"))
+        if (ImGui::Button("Reset to automatic"))
         {
             traffic.regenerateJunction(m_selectedJunctionId);
 

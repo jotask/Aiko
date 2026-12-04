@@ -64,27 +64,26 @@ namespace ts
         return it != m_junctions.end() ? &*it : nullptr;
     }
 
-    bool TrafficManager::initializeJunction(NodeId nodeId, std::span<const LaneConnection> generatedConnections)
+    void TrafficManager::refreshJunction(NodeId nodeId, std::span<const LaneConnection> resolvedConnections)
     {
-        if (nodeId == InvalidNodeId || getJunction(nodeId) != nullptr)
+        auto* junction = findJunction(nodeId);
+        if (!junction)
         {
-            return false;
+            m_junctions.push_back({.nodeId = nodeId});
+            junction = &m_junctions.back();
         }
-
-        m_junctions.push_back({.nodeId = nodeId, .connections = {}});
-
-        for (const LaneConnection& connection: generatedConnections)
+        junction->connections.clear();
+        for (const auto& connection : resolvedConnections)
         {
-            if (connection.nodeId != nodeId)
-            {
-                continue;
-            }
-
-            addConnection(nodeId, connection.id);
+            if (connection.nodeId == nodeId)
+                junction->connections.push_back({.id = connection.id});
         }
-
-        ++m_revision;
-        return true;
+        // Keep invalid explicit additions visible so they can be removed.
+        for (const auto& definition : junction->enabledOverrides)
+        {
+            if (!hasConnection(nodeId, definition.id))
+                junction->connections.push_back(definition);
+        }
     }
 
     bool TrafficManager::hasConnection(NodeId nodeId, const LaneConnectionId& id) const
@@ -102,36 +101,27 @@ namespace ts
     bool TrafficManager::addConnection(NodeId nodeId, const LaneConnectionId& id)
     {
         if (nodeId == InvalidNodeId || !id.from.isValid() || !id.to.isValid() || id.from == id.to)
-        {
             return false;
-        }
-
-        JunctionConnections* junction = findJunction(nodeId);
-
-        if (junction == nullptr || hasConnection(nodeId, id))
-        {
-            return false;
-        }
-
+        auto* junction = findJunction(nodeId);
+        if (!junction || hasConnection(nodeId, id)) return false;
+        std::erase_if(junction->disabledOverrides, [&](const auto& entry) { return entry.id == id; });
+        junction->enabledOverrides.push_back({.id = id});
         junction->connections.push_back({.id = id});
-
         ++m_revision;
         return true;
     }
 
     bool TrafficManager::removeConnection(NodeId nodeId, const LaneConnectionId& id)
     {
-        JunctionConnections* junction = findJunction(nodeId);
-
-        if (junction == nullptr)
-        {
-            return false;
-        }
-
-        const bool removed = std::erase_if(junction->connections, [&](const LaneConnectionDefinition& connection) { return connection.id == id; }) > 0;
-        if (removed)
-            ++m_revision;
-        return removed;
+        auto* junction = findJunction(nodeId);
+        if (!junction || !hasConnection(nodeId, id)) return false;
+        const auto matches = [&](const auto& entry) { return entry.id == id; };
+        std::erase_if(junction->enabledOverrides, matches);
+        if (junction->automatic && !std::any_of(junction->disabledOverrides.begin(), junction->disabledOverrides.end(), matches))
+            junction->disabledOverrides.push_back({.id = id});
+        std::erase_if(junction->connections, matches);
+        ++m_revision;
+        return true;
     }
 
     bool TrafficManager::clearJunction(NodeId nodeId)
@@ -144,6 +134,9 @@ namespace ts
         }
 
         junction->connections.clear();
+        junction->enabledOverrides.clear();
+        junction->disabledOverrides.clear();
+        junction->automatic = false;
 
         ++m_revision;
         return true;
@@ -163,7 +156,8 @@ namespace ts
             const SegmentId replacement = junction.nodeId == split.startId ? split.firstId : junction.nodeId == split.endId ? split.secondId : InvalidSegmentId;
             if (replacement == InvalidSegmentId)
                 continue;
-            for (auto& connection: junction.connections)
+            for (auto* definitions : {&junction.connections, &junction.enabledOverrides, &junction.disabledOverrides})
+            for (auto& connection: *definitions)
             {
                 if (connection.id.from.segmentId == split.originalId)
                     connection.id.from.segmentId = replacement;
@@ -180,7 +174,8 @@ namespace ts
 
         for (JunctionConnections& junction: m_junctions)
         {
-            if (std::erase_if(junction.connections, [&](const LaneConnectionDefinition& connection) { return !isLaneValidAtNode(network, connection.id.from, junction.nodeId, true) || !isLaneValidAtNode(network, connection.id.to, junction.nodeId, false); }) > 0)
+            for (auto* definitions : {&junction.connections, &junction.enabledOverrides, &junction.disabledOverrides})
+            if (std::erase_if(*definitions, [&](const LaneConnectionDefinition& connection) { return !isLaneValidAtNode(network, connection.id.from, junction.nodeId, true) || !isLaneValidAtNode(network, connection.id.to, junction.nodeId, false); }) > 0)
                 ++m_revision;
         }
     }
