@@ -104,7 +104,7 @@ namespace ts
         template<class Arrival>
         void update(float dt, const LaneNetwork& network, Arrival&& arrival)
         {
-            if (!std::isfinite(dt) || dt <= 0.0f) return;
+            if (m_vehicles.empty() || !std::isfinite(dt) || dt <= 0.0f) return;
             // Fixed upper bound on the integration interval, including time scaling.
             dt = std::min(dt, 0.5f);
             const int steps = std::max(1, static_cast<int>(std::ceil(dt / MaxStep)));

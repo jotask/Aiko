@@ -5,6 +5,7 @@
 #include "editor/traffic_endpoint_editor.h"
 #include "vehicle/vehicle_renderer.h"
 #include <chrono>
+#include "simulation/simulation_clock.h"
 
 #include "editor/lane_connection_editor.h"
 #include "editor/road_editor.h"
@@ -61,6 +62,7 @@ namespace ts
         VehicleSystem m_vehicles;
         TrafficDemandSystem m_demand;
         TrafficEndpointEditor m_endpointEditor;
+        SimulationClock m_simulationClock;
         bool m_simulationPaused = false;
         float m_simulationSpeed = 1.0f;
         std::chrono::steady_clock::time_point m_lastSimulationUpdate{};

@@ -56,15 +56,14 @@ namespace ts
         rebuildNetworksIfNeeded();
         m_endpointEditor.update(input(), camera, viewportSize, settings.mode, m_laneNetwork, m_demand);
         const auto now = std::chrono::steady_clock::now();
-        const float elapsed = m_lastSimulationUpdate == std::chrono::steady_clock::time_point{} ? 0.0f :
-            std::chrono::duration<float>(now - m_lastSimulationUpdate).count();
+        const double elapsed = m_lastSimulationUpdate == std::chrono::steady_clock::time_point{} ? 0.0 :
+            std::chrono::duration<double>(now - m_lastSimulationUpdate).count();
         m_lastSimulationUpdate = now;
-        if (!m_simulationPaused)
+        m_simulationClock.advance(elapsed, m_simulationPaused, m_simulationSpeed, [&](float dt)
         {
-            const float dt = std::clamp(elapsed, 0.0f, 0.1f) * m_simulationSpeed;
             m_vehicles.update(dt, m_laneNetwork, [&](TrafficEndpointId id) { m_demand.received(id); });
             m_demand.update(dt, m_laneNetwork, m_vehicles);
-        }
+        });
     }
 
     void TrafficSimulator::rebuildNetworksIfNeeded()
@@ -175,7 +174,7 @@ namespace ts
             {
                 m_endpointEditor.render(renderer(), m_laneNetwork, m_demand, settings.mode);
             });
-            m_endpointEditor.renderImgui(m_demand, m_vehicles, m_laneNetwork, m_simulationPaused, m_simulationSpeed);
+            m_endpointEditor.renderImgui(m_demand, m_vehicles, m_laneNetwork, m_simulationPaused, m_simulationSpeed, m_simulationClock);
         }
 
         m_editor.renderImgui(m_network);

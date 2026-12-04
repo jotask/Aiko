@@ -1,6 +1,7 @@
 #pragma once
 
 #include "road_editor.h"
+#include "simulation/simulation_clock.h"
 #include "demand/traffic_demand_system.h"
 #include <layers/contexts/input_context.h>
 #include <models/camera.h>
@@ -86,12 +87,19 @@ namespace ts
         }
 
         void renderImgui(TrafficDemandSystem& demand, VehicleSystem& vehicles, const LaneNetwork& network,
-                         bool& paused, float& timeScale)
+                         bool& paused, float& timeScale, SimulationClock& clock)
         {
             ImGui::SetNextWindowSize(ImVec2(360,440), ImGuiCond_FirstUseEver);
             if (!ImGui::Begin("Traffic Demand")) { ImGui::End(); return; }
             ImGui::TextUnformatted("Use Place Spawner / Place Receiver in Road Editor.");
             ImGui::Checkbox("Pause simulation", &paused);
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!paused);
+            if (ImGui::Button("Step 1 tick")) clock.requestStep();
+            ImGui::EndDisabled();
+            ImGui::Text("Simulation: %.2f s | Tick: %llu", clock.simulatedSeconds(),
+                static_cast<unsigned long long>(clock.ticks()));
+            ImGui::Text("Ticks/frame: %u | Dropped time: %.2f s", clock.lastFrameTicks(), clock.droppedSeconds());
             ImGui::SliderFloat("Simulation speed", &timeScale, 0.25f, 4.0f, "%.2fx");
             ImGui::Text("Active vehicles: %zu / %zu",vehicles.vehicles().size(),VehicleSystem::MaxVehicles);
             std::size_t stopped = 0;
