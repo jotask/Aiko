@@ -7,6 +7,7 @@
 #include "models/mesh_factory.h"
 #include "road/road_layout_builder.h"
 
+#include "road/demo_road_network.h"
 #include <components/camera_component.h>
 #include <components/mesh_component.h>
 
@@ -21,19 +22,10 @@ namespace ts
         scene().clearColor() = aiko::BLACK;
 
         m_camera                       = scene().createCamera(aiko::camera::CameraController::Static, aiko::Camera::CameraType::Orthographic);
-        m_camera->getCamera().position = {0.0f, 0.0f, 50.0f};
+        m_camera->getCamera().position = {0.0f, 0.0f, 120.0f};
         m_camera->getCamera().target   = {0.0f, 0.0f, 0.0f};
 
-        NodeId a = m_network.addNode({-20.0f, 0.0f});
-        NodeId b = m_network.addNode({0.0f, 0.0f});
-        NodeId c = m_network.addNode({20.0f, 0.0f});
-        NodeId d = m_network.addNode({0.0f, 20.0f});
-        NodeId e = m_network.addNode({14.0f, -12.0f});
-
-        m_network.addSegment(a, b, {.forwardLaneCount = 1, .backwardLaneCount = 1});
-        m_network.addSegment(b, c, {.forwardLaneCount = 2, .backwardLaneCount = 2});
-        m_network.addSegment(b, d, {.forwardLaneCount = 1, .backwardLaneCount = 0});
-        m_network.addSegment(c, e, {.forwardLaneCount = 1, .backwardLaneCount = 1});
+        buildDemoRoadNetwork(m_network);
     }
 
     void TrafficSimulator::update()
