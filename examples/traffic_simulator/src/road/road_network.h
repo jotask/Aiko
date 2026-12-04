@@ -5,6 +5,7 @@
 #include "road_segment.h"
 #include "road_types.h"
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -24,6 +25,11 @@ namespace ts
     class RoadNetwork
     {
     public:
+        [[nodiscard]] std::uint64_t revision() const
+        {
+            return m_revision;
+        }
+
         RoadNetwork();
         ~RoadNetwork();
 
@@ -53,6 +59,8 @@ namespace ts
         void clear();
 
     private:
+        std::uint64_t m_revision = 0;
+
         static bool isValidPosition(aiko::vec2 position);
         static bool isValidSegmentLength(aiko::vec2 start, aiko::vec2 end);
 

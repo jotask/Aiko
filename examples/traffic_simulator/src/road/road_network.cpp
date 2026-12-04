@@ -27,6 +27,7 @@ namespace ts
             return InvalidNodeId;
         }
         m_nodes.push_back({.id = m_nextNodeId++, .position = position});
+        ++m_revision;
         return m_nodes.back().id;
     }
 
@@ -94,6 +95,7 @@ namespace ts
                 .profile = profile,
                 .curve   = curve,
         });
+        ++m_revision;
         return m_segments.back().id;
     }
 
@@ -167,7 +169,13 @@ namespace ts
                     return false;
                 }
             }
+            if (node.position.x == position.x &&
+                node.position.y == position.y)
+            {
+                return true;
+            }
             node.position = position;
+            ++m_revision;
             return true;
         }
         return false;
@@ -195,7 +203,16 @@ namespace ts
             return false;
         }
 
+        if (it->curve.type == curve.type &&
+            it->curve.startControlOffset.x == curve.startControlOffset.x &&
+            it->curve.startControlOffset.y == curve.startControlOffset.y &&
+            it->curve.endControlOffset.x == curve.endControlOffset.x &&
+            it->curve.endControlOffset.y == curve.endControlOffset.y)
+        {
+            return true;
+        }
         it->curve = curve;
+        ++m_revision;
 
         return true;
     }
@@ -222,7 +239,15 @@ namespace ts
             return false;
         }
 
+        if (it->profile.forwardLaneCount == profile.forwardLaneCount &&
+            it->profile.backwardLaneCount == profile.backwardLaneCount &&
+            it->profile.laneWidth == profile.laneWidth &&
+            it->profile.shoulderWidth == profile.shoulderWidth)
+        {
+            return true;
+        }
         it->profile = profile;
+        ++m_revision;
 
         return true;
     }
@@ -241,6 +266,7 @@ namespace ts
         auto eraseIf = [id](const RoadSegment& segment) -> bool { return segment.startId == id || segment.endId == id; };
         std::erase_if(m_segments, eraseIf);
         m_nodes.erase(toErase);
+        ++m_revision;
         return true;
     }
 
@@ -313,11 +339,13 @@ namespace ts
             return false;
         }
         m_segments.erase(toErase);
+        ++m_revision;
         return true;
     }
 
     void RoadNetwork::clear()
     {
+        ++m_revision;
         m_nodes.clear();
         m_segments.clear();
     }

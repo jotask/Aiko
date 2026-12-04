@@ -36,6 +36,7 @@ namespace ts
 
     void TrafficSimulator::update()
     {
+        rebuildNetworksIfNeeded();
         const auto viewportSize = renderer().getRenderSize();
 
         auto& camera = m_camera->getCamera();
@@ -47,6 +48,7 @@ namespace ts
 
         if (settings.mode == RoadEditorMode::LaneConnections)
         {
+            rebuildNetworksIfNeeded();
             m_laneConnectionEditor.update(input(), m_network, m_layout, m_laneNetwork, m_trafficManager, settings.laneConnectionSettings, camera, viewportSize);
         }
         else
@@ -55,15 +57,39 @@ namespace ts
         }
     }
 
+    void TrafficSimulator::rebuildNetworksIfNeeded()
+    {
+        const auto& settings   = m_editor.settings();
+        const bool layoutDirty = !m_networksInitialized || m_builtRoadRevision != m_network.revision() || m_builtCornerRadius != settings.junctionCornerRadius;
+
+        if (layoutDirty)
+        {
+            m_trafficManager.pruneInvalidConnections(m_network);
+            m_layout            = RoadLayoutBuilder::build(m_network, settings.junctionCornerRadius);
+            m_builtRoadRevision = m_network.revision();
+            m_builtCornerRadius = settings.junctionCornerRadius;
+            ++m_layoutBuildCount;
+        }
+
+        const bool lanesDirty = layoutDirty || m_builtTrafficRevision != m_trafficManager.revision() || m_builtConnectionSettings != settings.laneConnectionSettings;
+
+        if (lanesDirty)
+        {
+            m_laneNetwork = LaneNetworkBuilder::build(m_layout, settings.laneConnectionSettings, m_trafficManager);
+            // Building initializes previously unseen junctions, which changes the manager revision.
+            m_builtTrafficRevision    = m_trafficManager.revision();
+            m_builtConnectionSettings = settings.laneConnectionSettings;
+            ++m_laneBuildCount;
+        }
+
+        m_networksInitialized = true;
+    }
+
     void TrafficSimulator::render()
     {
         const auto& settings = m_editor.settings();
 
-        m_trafficManager.pruneInvalidConnections(m_network);
-
-        m_layout = RoadLayoutBuilder::build(m_network, settings.junctionCornerRadius);
-
-        m_laneNetwork = LaneNetworkBuilder::build(m_layout, settings.laneConnectionSettings, m_trafficManager);
+        rebuildNetworksIfNeeded();
 
         const bool editingConnections = settings.mode == RoadEditorMode::LaneConnections;
 

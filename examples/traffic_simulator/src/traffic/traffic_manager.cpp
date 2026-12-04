@@ -46,6 +46,7 @@ namespace ts
 
     void TrafficManager::clear()
     {
+        ++m_revision;
         m_junctions.clear();
     }
 
@@ -82,6 +83,7 @@ namespace ts
             addConnection(nodeId, connection.id);
         }
 
+        ++m_revision;
         return true;
     }
 
@@ -113,6 +115,7 @@ namespace ts
 
         junction->connections.push_back({.id = id});
 
+        ++m_revision;
         return true;
     }
 
@@ -125,7 +128,10 @@ namespace ts
             return false;
         }
 
-        return std::erase_if(junction->connections, [&](const LaneConnectionDefinition& connection) { return connection.id == id; }) > 0;
+        const bool removed = std::erase_if(junction->connections, [&](const LaneConnectionDefinition& connection) { return connection.id == id; }) > 0;
+        if (removed)
+            ++m_revision;
+        return removed;
     }
 
     bool TrafficManager::clearJunction(NodeId nodeId)
@@ -139,16 +145,19 @@ namespace ts
 
         junction->connections.clear();
 
+        ++m_revision;
         return true;
     }
 
     void TrafficManager::regenerateJunction(NodeId nodeId)
     {
-        std::erase_if(m_junctions, [nodeId](const JunctionConnections& junction) { return junction.nodeId == nodeId; });
+        if (std::erase_if(m_junctions, [nodeId](const JunctionConnections& junction) { return junction.nodeId == nodeId; }) > 0)
+            ++m_revision;
     }
 
     void TrafficManager::remapSplitSegment(const RoadSplitResult& split)
     {
+        ++m_revision;
         for (auto& junction: m_junctions)
         {
             const SegmentId replacement = junction.nodeId == split.startId ? split.firstId : junction.nodeId == split.endId ? split.secondId : InvalidSegmentId;
@@ -166,11 +175,13 @@ namespace ts
 
     void TrafficManager::pruneInvalidConnections(const RoadNetwork& network)
     {
-        std::erase_if(m_junctions, [&](const JunctionConnections& junction) { return network.getNode(junction.nodeId) == nullptr; });
+        if (std::erase_if(m_junctions, [&](const JunctionConnections& junction) { return network.getNode(junction.nodeId) == nullptr; }) > 0)
+            ++m_revision;
 
         for (JunctionConnections& junction: m_junctions)
         {
-            std::erase_if(junction.connections, [&](const LaneConnectionDefinition& connection) { return !isLaneValidAtNode(network, connection.id.from, junction.nodeId, true) || !isLaneValidAtNode(network, connection.id.to, junction.nodeId, false); });
+            if (std::erase_if(junction.connections, [&](const LaneConnectionDefinition& connection) { return !isLaneValidAtNode(network, connection.id.from, junction.nodeId, true) || !isLaneValidAtNode(network, connection.id.to, junction.nodeId, false); }) > 0)
+                ++m_revision;
         }
     }
 

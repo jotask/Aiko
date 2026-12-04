@@ -6,6 +6,8 @@ namespace ts
 {
     struct LaneConnectionSettings
     {
+        bool operator==(const LaneConnectionSettings&) const = default;
+
         bool allowStraight   = true;
         bool allowLeftTurns  = true;
         bool allowRightTurns = true;

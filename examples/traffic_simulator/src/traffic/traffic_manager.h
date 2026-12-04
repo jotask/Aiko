@@ -2,6 +2,7 @@
 
 #include "traffic_types.h"
 
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -13,6 +14,11 @@ namespace ts
     class TrafficManager
     {
     public:
+        [[nodiscard]] std::uint64_t revision() const
+        {
+            return m_revision;
+        }
+
         void clear();
 
         const JunctionConnections* getJunction(NodeId nodeId) const;
@@ -38,6 +44,8 @@ namespace ts
         }
 
     private:
+        std::uint64_t m_revision = 0;
+
         JunctionConnections* findJunction(NodeId nodeId);
 
         std::vector<JunctionConnections> m_junctions;

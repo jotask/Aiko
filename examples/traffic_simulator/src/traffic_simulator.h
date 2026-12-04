@@ -11,6 +11,7 @@
 #include <layers/layer.h>
 
 #include <aiko_includes.h>
+#include <cstdint>
 
 namespace ts
 {
@@ -23,6 +24,17 @@ namespace ts
         virtual void render() override;
 
     private:
+        void rebuildNetworksIfNeeded();
+
+        bool m_networksInitialized           = false;
+        std::uint64_t m_builtRoadRevision    = 0;
+        std::uint64_t m_builtTrafficRevision = 0;
+        float m_builtCornerRadius            = 0.0f;
+        LaneConnectionSettings m_builtConnectionSettings{};
+
+        std::uint64_t m_layoutBuildCount = 0;
+        std::uint64_t m_laneBuildCount   = 0;
+
         aiko::CameraComponent* m_camera = nullptr;
 
         RoadNetwork m_network;
