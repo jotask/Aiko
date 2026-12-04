@@ -4,6 +4,7 @@
 #include "lane/lane_network.h"
 #include "road/road_layout.h"
 #include "traffic/traffic_manager.h"
+#include "types/color.h"
 
 #include <optional>
 #include <string>
@@ -24,7 +25,7 @@ namespace ts
     public:
         void update(const aiko::InputContext& input, const RoadNetwork& roads, const RoadLayout& layout, const LaneNetwork& lanes, TrafficManager& traffic, const LaneConnectionSettings& settings, const aiko::Camera& camera, aiko::ivec2 viewportSize);
 
-        void render(aiko::RenderContext& ctx, const RoadNetwork& roads, const RoadLayout& layout, const LaneNetwork& lanes, const TrafficManager& traffic) const;
+        void render(aiko::RenderContext& ctx, const RoadNetwork& roads, const RoadLayout& layout, const LaneNetwork& lanes, const TrafficManager& traffic, const LaneConnectionSettings& settings) const;
 
         void renderImgui(const LaneNetwork& lanes, TrafficManager& traffic);
 
@@ -45,6 +46,12 @@ namespace ts
 
         void renderEndpoints(aiko::RenderContext& ctx, const LaneNetwork& lanes, const TrafficManager& traffic) const;
 
+        static void renderLaneHighlight(aiko::RenderContext& ctx, const Lane& lane, const aiko::Color& color, float depth);
+
+        void renderLaneHighlights(aiko::RenderContext& ctx, const LaneNetwork& lanes, const TrafficManager& traffic) const;
+
+        void renderConnectionPreview(aiko::RenderContext& ctx, const RoadJunctionGeometry& junction, const LaneNetwork& lanes, const TrafficManager& traffic, const LaneConnectionSettings& settings) const;
+
         NodeId m_selectedJunctionId = InvalidNodeId;
         NodeId m_hoveredJunctionId  = InvalidNodeId;
 
@@ -56,8 +63,6 @@ namespace ts
         float m_lanePickRadiusPixels     = 12.0f;
 
         float m_endpointSize = 0.45f;
-
-        bool m_showAllJunctionConnections = true;
 
         std::string m_statusMessage;
     };

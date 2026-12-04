@@ -2,21 +2,19 @@
 
 #include "lane/lane_connection.h"
 
+#include <vector>
+
 namespace ts
 {
-    enum class ConnectionRule : uint8_t
+    struct LaneConnectionDefinition
     {
-        Automatic,
-        Enabled,
-        Disabled
+        LaneConnectionId id;
     };
 
-    struct LaneConnectionOverride
+    struct JunctionConnections
     {
         NodeId nodeId = InvalidNodeId;
 
-        LaneConnectionId connectionId;
-
-        ConnectionRule rule = ConnectionRule::Automatic;
+        std::vector<LaneConnectionDefinition> connections;
     };
 }

@@ -15,25 +15,27 @@ namespace ts
 {
     namespace
     {
-        constexpr float HighlightDepth  = 0.085f;
-        constexpr float ConnectionDepth = 0.10f;
-        constexpr float EndpointDepth   = 0.11f;
+
+        constexpr float LaneHighlightDepth = 0.15f;
+        constexpr float HighlightDepth     = 0.16f;
+        constexpr float ConnectionDepth    = 0.20f;
+        constexpr float PreviewDepth       = 0.25f;
+        constexpr float EndpointDepth      = 0.30f;
 
         constexpr uint32_t CircleResolution = 24;
 
         constexpr aiko::Color JunctionColor = {0.25f, 0.55f, 0.85f, 0.15f};
-
         constexpr aiko::Color IncomingColor = {1.0f, 0.55f, 0.15f, 1.0f};
-
         constexpr aiko::Color OutgoingColor = {0.60f, 0.65f, 0.70f, 1.0f};
-
-        constexpr aiko::Color EnabledColor = {0.25f, 0.90f, 0.45f, 1.0f};
-
+        constexpr aiko::Color EnabledColor  = {0.25f, 0.90f, 0.45f, 1.0f};
         constexpr aiko::Color DisabledColor = {0.95f, 0.25f, 0.25f, 1.0f};
+        constexpr aiko::Color ManualColor   = {0.30f, 0.80f, 1.0f, 1.0f};
+        constexpr aiko::Color InactiveColor = {0.15f, 0.35f, 0.95f, 1.0f};
 
-        constexpr aiko::Color ManualColor = {0.30f, 0.80f, 1.0f, 1.0f};
-
-        constexpr aiko::Color InactiveColor = {0.55f, 0.60f, 0.65f, 0.45f};
+        constexpr aiko::Color SelectedLaneHighlight  = {1.0f, 1.0f, 0.0f, 0.28f};
+        constexpr aiko::Color HoveredLaneHighlight   = {1.0f, 0.65f, 0.20f, 0.25f};
+        constexpr aiko::Color ConnectedLaneHighlight = {0.25f, 0.90f, 0.45f, 0.18f};
+        constexpr aiko::Color TargetLaneHighlight    = {0.75f, 0.85f, 1.0f, 0.25f};
 
         aiko::vec3 toPosition(aiko::vec2 position, float depth)
         {
@@ -144,15 +146,10 @@ namespace ts
 
         const LaneConnectionId id{.from = from->id, .to = to->id};
 
-        const ConnectionRule currentRule = traffic.connectionRule(m_selectedJunctionId, id);
-
-        const bool currentlyEnabled = currentRule == ConnectionRule::Enabled || (currentRule == ConnectionRule::Automatic && lanes.getConnection(id) != nullptr);
-
-        if (currentlyEnabled)
+        if (traffic.hasConnection(m_selectedJunctionId, id))
         {
-            traffic.setConnectionRule(m_selectedJunctionId, id, ConnectionRule::Disabled);
-
-            m_statusMessage = "Connection disabled";
+            traffic.removeConnection(m_selectedJunctionId, id);
+            m_statusMessage = "Connection removed";
 
             return;
         }
@@ -161,14 +158,15 @@ namespace ts
 
         if (!candidate)
         {
-            m_statusMessage = "Cannot enable: invalid connection geometry";
+            m_statusMessage = "Invalid connection geometry";
 
             return;
         }
 
-        traffic.setConnectionRule(m_selectedJunctionId, id, ConnectionRule::Enabled);
-
-        m_statusMessage = "Connection enabled";
+        if (traffic.addConnection(m_selectedJunctionId, id))
+        {
+            m_statusMessage = "Connection added";
+        }
     }
 
     void LaneConnectionEditor::clearSelection()
@@ -253,18 +251,6 @@ namespace ts
             return;
         }
 
-        // Shift + click restores one connection to automatic mode.
-        if (m_selectedIncomingLane && m_hoveredOutgoingLane && ImGui::GetIO().KeyShift)
-        {
-            const LaneConnectionId id{.from = *m_selectedIncomingLane, .to = *m_hoveredOutgoingLane};
-
-            traffic.setConnectionRule(m_selectedJunctionId, id, ConnectionRule::Automatic);
-
-            m_statusMessage = "Connection restored to automatic";
-
-            return;
-        }
-
         // Outgoing endpoints take priority when a source is selected.
         if (m_selectedIncomingLane && m_hoveredOutgoingLane)
         {
@@ -316,7 +302,6 @@ namespace ts
             }
         }
     }
-
     void LaneConnectionEditor::renderConnections(aiko::RenderContext& ctx, const LaneNetwork& lanes) const
     {
         for (const LaneConnection& connection: lanes.connections())
@@ -328,28 +313,22 @@ namespace ts
 
             const bool selected = m_selectedIncomingLane && connection.id.from == *m_selectedIncomingLane;
 
-            if (!selected && !m_showAllJunctionConnections)
-            {
-                continue;
-            }
+            const bool inactive = m_selectedIncomingLane && !selected;
 
-            const aiko::Color color = selected ? EnabledColor : InactiveColor;
+            const aiko::Color color = inactive ? InactiveColor : EnabledColor;
 
             const float depth = selected ? ConnectionDepth + 0.001f : ConnectionDepth;
 
             for (size_t i = 1; i < connection.samples.size(); ++i)
             {
-                ctx.drawLine(toPosition(connection.samples[i - 1].position, depth),
-
-                             toPosition(connection.samples[i].position, depth),
-
-                             color);
+                ctx.drawLine(toPosition(connection.samples[i - 1].position, depth), toPosition(connection.samples[i].position, depth), color);
             }
         }
     }
+
     void LaneConnectionEditor::renderEndpoints(aiko::RenderContext& ctx, const LaneNetwork& lanes, const TrafficManager& traffic) const
     {
-        constexpr aiko::Color InvalidManualColor = {0.85f, 0.45f, 0.95f, 1.0f};
+        constexpr aiko::Color InvalidColor = {0.85f, 0.45f, 0.95f, 1.0f};
 
         for (const Lane& lane: lanes.lanes())
         {
@@ -362,11 +341,6 @@ namespace ts
 
             const bool outgoing = lane.startNodeId == m_selectedJunctionId;
 
-            if (!incoming && !outgoing)
-            {
-                continue;
-            }
-
             if (incoming)
             {
                 const bool selected = m_selectedIncomingLane && lane.id == *m_selectedIncomingLane;
@@ -377,9 +351,7 @@ namespace ts
 
                 const float size = selected ? m_endpointSize * 1.6f : hovered ? m_endpointSize * 1.3f : m_endpointSize;
 
-                ctx.drawCircle(toPosition(lane.samples.back().position, EndpointDepth),
-
-                               {size}, CircleResolution, color);
+                ctx.drawCircle(toPosition(lane.samples.back().position, EndpointDepth), {size}, CircleResolution, color);
             }
 
             if (outgoing)
@@ -390,25 +362,13 @@ namespace ts
                 {
                     const LaneConnectionId id{.from = *m_selectedIncomingLane, .to = lane.id};
 
-                    const ConnectionRule rule = traffic.connectionRule(m_selectedJunctionId, id);
+                    const bool stored = traffic.hasConnection(m_selectedJunctionId, id);
 
-                    const bool connected = lanes.getConnection(id) != nullptr;
+                    const bool resolved = lanes.getConnection(id) != nullptr;
 
-                    switch (rule)
+                    if (stored)
                     {
-                        case ConnectionRule::Automatic:
-                            color = connected ? EnabledColor : OutgoingColor;
-
-                            break;
-
-                        case ConnectionRule::Enabled:
-                            color = connected ? ManualColor : InvalidManualColor;
-
-                            break;
-
-                        case ConnectionRule::Disabled:
-                            color = DisabledColor;
-                            break;
+                        color = resolved ? EnabledColor : InvalidColor;
                     }
                 }
 
@@ -416,13 +376,159 @@ namespace ts
 
                 const float size = hovered ? m_endpointSize * 1.4f : m_endpointSize;
 
-                ctx.drawCircle(toPosition(lane.samples.front().position, EndpointDepth),
-
-                               {size}, CircleResolution, color);
+                ctx.drawCircle(toPosition(lane.samples.front().position, EndpointDepth), {size}, CircleResolution, color);
             }
         }
     }
-    void LaneConnectionEditor::render(aiko::RenderContext& ctx, const RoadNetwork& roads, const RoadLayout& layout, const LaneNetwork& lanes, const TrafficManager& traffic) const
+
+    void LaneConnectionEditor::renderLaneHighlight(aiko::RenderContext& ctx, const Lane& lane, const aiko::Color& color, float depth)
+    {
+        if (lane.samples.size() < 2)
+        {
+            return;
+        }
+
+        const float halfWidth = lane.width * 0.48f;
+
+        for (size_t i = 1; i < lane.samples.size(); ++i)
+        {
+            const auto& a = lane.samples[i - 1];
+            const auto& b = lane.samples[i];
+
+            const aiko::vec2 normalA = {-a.tangent.y, a.tangent.x};
+
+            const aiko::vec2 normalB = {-b.tangent.y, b.tangent.x};
+
+            const auto leftA  = a.position + normalA * halfWidth;
+            const auto rightA = a.position - normalA * halfWidth;
+
+            const auto leftB  = b.position + normalB * halfWidth;
+            const auto rightB = b.position - normalB * halfWidth;
+
+            ctx.drawTriangle(toPosition(leftA, depth), toPosition(rightA, depth), toPosition(leftB, depth), color);
+
+            ctx.drawTriangle(toPosition(rightA, depth), toPosition(rightB, depth), toPosition(leftB, depth), color);
+        }
+    }
+
+    void LaneConnectionEditor::renderLaneHighlights(aiko::RenderContext& ctx, const LaneNetwork& lanes, const TrafficManager& traffic) const
+    {
+        for (const Lane& lane: lanes.lanes())
+        {
+            if (lane.samples.size() < 2)
+            {
+                continue;
+            }
+
+            const bool selected = m_selectedIncomingLane && lane.id == *m_selectedIncomingLane;
+
+            const bool hoveredIncoming = m_hoveredIncomingLane && lane.id == *m_hoveredIncomingLane;
+
+            const bool hoveredOutgoing = m_hoveredOutgoingLane && lane.id == *m_hoveredOutgoingLane;
+
+            if (selected)
+            {
+                renderLaneHighlight(ctx, lane, SelectedLaneHighlight, LaneHighlightDepth);
+
+                continue;
+            }
+
+            if (hoveredOutgoing)
+            {
+                renderLaneHighlight(ctx, lane, TargetLaneHighlight, LaneHighlightDepth);
+
+                continue;
+            }
+
+            if (hoveredIncoming && !m_hoveredOutgoingLane)
+            {
+                renderLaneHighlight(ctx, lane, HoveredLaneHighlight, LaneHighlightDepth);
+
+                continue;
+            }
+
+            if (!m_selectedIncomingLane || lane.startNodeId != m_selectedJunctionId)
+            {
+                continue;
+            }
+
+            const LaneConnectionId id{.from = *m_selectedIncomingLane, .to = lane.id};
+
+            if (traffic.hasConnection(m_selectedJunctionId, id) && lanes.getConnection(id) != nullptr)
+            {
+                renderLaneHighlight(ctx, lane, ConnectedLaneHighlight, LaneHighlightDepth);
+            }
+        }
+    }
+
+    void LaneConnectionEditor::renderConnectionPreview(aiko::RenderContext& ctx, const RoadJunctionGeometry& junction, const LaneNetwork& lanes, const TrafficManager& traffic, const LaneConnectionSettings& settings) const
+    {
+        if (!m_selectedIncomingLane || !m_hoveredOutgoingLane)
+        {
+            return;
+        }
+
+        const Lane* from = lanes.getLane(*m_selectedIncomingLane);
+        const Lane* to   = lanes.getLane(*m_hoveredOutgoingLane);
+
+        if (from == nullptr || to == nullptr)
+        {
+            return;
+        }
+
+        const LaneConnectionId id{.from = from->id, .to = to->id};
+
+        const LaneConnection* existing = lanes.getConnection(id);
+
+        const bool currentlyEnabled = traffic.hasConnection(m_selectedJunctionId, id);
+
+        std::optional<LaneConnection> candidate;
+
+        if (existing == nullptr)
+        {
+            candidate = LaneConnectionBuilder::buildManualConnection(*from, *to, junction, settings);
+        }
+
+        const LaneConnection* preview = existing != nullptr ? existing : candidate ? &*candidate : nullptr;
+
+        if (preview == nullptr)
+        {
+            constexpr aiko::Color InvalidColor = {0.85f, 0.45f, 0.95f, 1.0f};
+
+            ctx.drawCircle(toPosition(to->samples.front().position, PreviewDepth), {m_endpointSize * 2.0f}, CircleResolution, InvalidColor);
+
+            return;
+        }
+
+        const aiko::Color color = currentlyEnabled ? DisabledColor : EnabledColor;
+
+        const aiko::Color shadowColor = currentlyEnabled ? aiko::Color{0.95f, 0.25f, 0.25f, 0.25f} : aiko::Color{0.25f, 0.90f, 0.45f, 0.25f};
+
+        constexpr float HalfWidth = 0.35f;
+
+        for (size_t i = 1; i < preview->samples.size(); ++i)
+        {
+            const auto& a = preview->samples[i - 1];
+            const auto& b = preview->samples[i];
+
+            const aiko::vec2 normalA = {-a.tangent.y, a.tangent.x};
+            const aiko::vec2 normalB = {-b.tangent.y, b.tangent.x};
+
+            const auto leftA  = a.position + normalA * HalfWidth;
+            const auto rightA = a.position - normalA * HalfWidth;
+
+            const auto leftB  = b.position + normalB * HalfWidth;
+            const auto rightB = b.position - normalB * HalfWidth;
+
+            ctx.drawTriangle(toPosition(leftA, PreviewDepth), toPosition(rightA, PreviewDepth), toPosition(leftB, PreviewDepth), shadowColor);
+
+            ctx.drawTriangle(toPosition(rightA, PreviewDepth), toPosition(rightB, PreviewDepth), toPosition(leftB, PreviewDepth), shadowColor);
+
+            ctx.drawLine(toPosition(a.position, PreviewDepth + 0.001f), toPosition(b.position, PreviewDepth + 0.001f), color);
+        }
+    }
+
+    void LaneConnectionEditor::render(aiko::RenderContext& ctx, const RoadNetwork& roads, const RoadLayout& layout, const LaneNetwork& lanes, const TrafficManager& traffic, const LaneConnectionSettings& settings) const
     {
         constexpr float NodeDepth = 0.12f;
 
@@ -457,7 +563,11 @@ namespace ts
 
         renderJunctionHighlight(ctx, *junction);
 
+        renderLaneHighlights(ctx, lanes, traffic);
+
         renderConnections(ctx, lanes);
+
+        renderConnectionPreview(ctx, *junction, lanes, traffic, settings);
 
         renderEndpoints(ctx, lanes, traffic);
     }
@@ -471,14 +581,11 @@ namespace ts
         }
 
         ImGui::TextDisabled("Left click: Select / Toggle");
-        ImGui::TextDisabled("Shift + Click: Reset connection");
         ImGui::TextDisabled("Right click: Cancel selection");
         ImGui::TextDisabled("Middle mouse: Pan");
         ImGui::TextDisabled("Mouse wheel: Zoom");
 
         ImGui::SeparatorText("Visualization");
-
-        ImGui::Checkbox("Show All Junction Connections", &m_showAllJunctionConnections);
 
         ImGui::SliderFloat("Junction Pick Radius", &m_junctionPickRadiusPixels, 4.0f, 40.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
 
@@ -489,16 +596,13 @@ namespace ts
         ImGui::SeparatorText("Network");
 
         ImGui::Text("Lanes: %zu", lanes.lanes().size());
-
         ImGui::Text("Connections: %zu", lanes.connections().size());
-
-        ImGui::Text("Manual Overrides: %zu", traffic.overrides().size());
+        ImGui::Text("Junctions: %zu", traffic.junctions().size());
 
         if (m_selectedJunctionId == InvalidNodeId)
         {
             ImGui::Separator();
-
-            ImGui::TextDisabled("Select a junction to edit its traffic rules.");
+            ImGui::TextDisabled("Select a junction to edit its connections.");
 
             ImGui::End();
             return;
@@ -508,10 +612,9 @@ namespace ts
 
         ImGui::Text("Node ID: %u", m_selectedJunctionId);
 
-        size_t incomingCount   = 0;
-        size_t outgoingCount   = 0;
-        size_t connectionCount = 0;
-        size_t overrideCount   = 0;
+        size_t incomingCount = 0;
+        size_t outgoingCount = 0;
+        size_t resolvedCount = 0;
 
         for (const Lane& lane: lanes.lanes())
         {
@@ -530,57 +633,35 @@ namespace ts
         {
             if (connection.nodeId == m_selectedJunctionId)
             {
-                ++connectionCount;
+                ++resolvedCount;
             }
         }
 
-        for (const LaneConnectionOverride& entry: traffic.overrides())
-        {
-            if (entry.nodeId == m_selectedJunctionId)
-            {
-                ++overrideCount;
-            }
-        }
+        const JunctionConnections* junction = traffic.getJunction(m_selectedJunctionId);
+
+        const size_t storedCount = junction != nullptr ? junction->connections.size() : 0;
 
         ImGui::Text("Incoming Lanes: %zu", incomingCount);
         ImGui::Text("Outgoing Lanes: %zu", outgoingCount);
-        ImGui::Text("Connections: %zu", connectionCount);
-        ImGui::Text("Overrides: %zu", overrideCount);
+        ImGui::Text("Stored Connections: %zu", storedCount);
+        ImGui::Text("Resolved Connections: %zu", resolvedCount);
 
-        ImGui::SeparatorText("Incoming Lane");
-
-        if (!m_selectedIncomingLane)
+        if (storedCount > resolvedCount)
         {
-            ImGui::TextDisabled("Select an orange incoming lane endpoint.");
+            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.25f, 1.0f), "Invalid Connections: %zu", storedCount - resolvedCount);
         }
-        else
+
+        if (m_selectedIncomingLane)
         {
-            const LaneId& id = *m_selectedIncomingLane;
+            ImGui::SeparatorText("Selected Incoming Lane");
+
+            const LaneId id = *m_selectedIncomingLane;
 
             ImGui::Text("Segment: %u", id.segmentId);
-
             ImGui::Text("Direction: %s", directionName(id.direction));
+            ImGui::Text("Lane: %u", id.index);
 
-            ImGui::Text("Lane Index: %u", id.index);
-
-            size_t activeConnections = 0;
-
-            for (const LaneConnection& connection: lanes.connections())
-            {
-                if (connection.id.from == id && connection.nodeId == m_selectedJunctionId)
-                {
-                    ++activeConnections;
-                }
-            }
-
-            ImGui::Text("Active Connections: %zu", activeConnections);
-
-            if (activeConnections == 0)
-            {
-                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.15f, 1.0f), "Warning: This lane has no outgoing connection.");
-            }
-
-            ImGui::SeparatorText("Outgoing Lanes");
+            ImGui::SeparatorText("Destinations");
 
             for (const Lane& target: lanes.lanes())
             {
@@ -591,105 +672,73 @@ namespace ts
 
                 const LaneConnectionId connectionId{.from = id, .to = target.id};
 
-                const ConnectionRule rule = traffic.connectionRule(m_selectedJunctionId, connectionId);
+                const bool stored = traffic.hasConnection(m_selectedJunctionId, connectionId);
 
-                const bool connected = lanes.getConnection(connectionId) != nullptr;
+                const bool resolved = lanes.getConnection(connectionId) != nullptr;
 
                 const char* status = "Not connected";
-
                 ImVec4 color(0.65f, 0.65f, 0.65f, 1.0f);
 
-                if (rule == ConnectionRule::Disabled)
+                if (stored)
                 {
-                    status = "Disabled";
-                    color  = ImVec4(0.95f, 0.3f, 0.3f, 1.0f);
-                }
-                else if (rule == ConnectionRule::Enabled)
-                {
-                    status = connected ? "Manual" : "Invalid Geometry";
-
-                    color = connected ? ImVec4(0.3f, 0.8f, 1.0f, 1.0f) : ImVec4(0.85f, 0.45f, 0.95f, 1.0f);
-                }
-                else if (connected)
-                {
-                    status = "Automatic";
-                    color  = ImVec4(0.3f, 0.9f, 0.45f, 1.0f);
+                    if (resolved)
+                    {
+                        status = "Connected";
+                        color  = ImVec4(0.25f, 0.90f, 0.45f, 1.0f);
+                    }
+                    else
+                    {
+                        status = "Invalid Geometry";
+                        color  = ImVec4(0.85f, 0.45f, 0.95f, 1.0f);
+                    }
                 }
 
                 ImGui::Text("S%u / %s / L%u", target.id.segmentId, directionName(target.id.direction), target.id.index);
 
                 ImGui::SameLine();
-
                 ImGui::TextColored(color, "%s", status);
             }
-
-            if (ImGui::Button("Reset Selected Lane"))
-            {
-                traffic.resetLane(m_selectedJunctionId, id);
-
-                m_statusMessage = "Lane restored to automatic rules";
-            }
-
-            ImGui::SameLine();
 
             if (ImGui::Button("Deselect Lane"))
             {
                 m_selectedIncomingLane.reset();
+                m_hoveredOutgoingLane.reset();
             }
         }
 
-        ImGui::SeparatorText("Junction Rules");
+        ImGui::SeparatorText("Junction Connections");
 
-        if (ImGui::Button("Reset Junction"))
+        if (ImGui::Button("Clear Junction"))
         {
-            traffic.resetJunction(m_selectedJunctionId);
+            if (traffic.clearJunction(m_selectedJunctionId))
+            {
+                m_selectedIncomingLane.reset();
+                m_hoveredOutgoingLane.reset();
 
-            m_statusMessage = "Junction restored to automatic rules";
+                m_statusMessage = "Junction cleared";
+            }
         }
 
         ImGui::SameLine();
+
+        if (ImGui::Button("Regenerate"))
+        {
+            traffic.regenerateJunction(m_selectedJunctionId);
+
+            m_selectedIncomingLane.reset();
+            m_hoveredOutgoingLane.reset();
+
+            m_statusMessage = "Junction regeneration requested";
+        }
 
         if (ImGui::Button("Deselect Junction"))
         {
             clearSelection();
         }
 
-        ImGui::SeparatorText("Global Rules");
-
-        if (ImGui::Button("Reset All Overrides"))
-        {
-            ImGui::OpenPopup("Reset Traffic Rules?");
-        }
-
-        if (ImGui::BeginPopupModal("Reset Traffic Rules?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
-        {
-            ImGui::Text("Remove all manual lane connection rules?");
-
-            ImGui::TextDisabled("Automatic connections will be restored.");
-
-            if (ImGui::Button("Reset All", ImVec2(100, 0)))
-            {
-                traffic.clear();
-
-                m_statusMessage = "All traffic overrides cleared";
-
-                ImGui::CloseCurrentPopup();
-            }
-
-            ImGui::SameLine();
-
-            if (ImGui::Button("Cancel", ImVec2(100, 0)))
-            {
-                ImGui::CloseCurrentPopup();
-            }
-
-            ImGui::EndPopup();
-        }
-
         if (!m_statusMessage.empty())
         {
-            ImGui::SeparatorText("Status");
-
+            ImGui::Separator();
             ImGui::TextWrapped("%s", m_statusMessage.c_str());
         }
 

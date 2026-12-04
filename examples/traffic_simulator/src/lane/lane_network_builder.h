@@ -12,7 +12,7 @@ namespace ts
     class LaneNetworkBuilder
     {
     public:
-        static LaneNetwork build(const RoadLayout& layout, const LaneConnectionSettings& settings = {}, const TrafficManager& traffic = {});
+        static LaneNetwork build(const RoadLayout& layout, const LaneConnectionSettings& settings, TrafficManager& traffic);
 
     private:
         static std::optional<Lane> buildLane(const RoadLayoutSegment& segment, LaneDirection direction, uint32_t laneIndex);

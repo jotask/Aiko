@@ -59,7 +59,7 @@ namespace ts
     {
         const auto& settings = m_editor.settings();
 
-        m_trafficManager.pruneInvalidOverrides(m_network);
+        m_trafficManager.pruneInvalidConnections(m_network);
 
         m_layout = RoadLayoutBuilder::build(m_network, settings.junctionCornerRadius);
 
@@ -83,7 +83,7 @@ namespace ts
         if (editingConnections)
         {
             // Only render connections at the selected junction.
-            m_laneConnectionEditor.render(renderer(), m_network, m_layout, m_laneNetwork, m_trafficManager);
+            m_laneConnectionEditor.render(renderer(), m_network, m_layout, m_laneNetwork, m_trafficManager, settings.laneConnectionSettings);
         }
         else
         {

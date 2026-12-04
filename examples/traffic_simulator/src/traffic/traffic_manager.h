@@ -14,23 +14,30 @@ namespace ts
     public:
         void clear();
 
-        bool setConnectionRule(NodeId nodeId, const LaneConnectionId& id, ConnectionRule rule);
+        const JunctionConnections* getJunction(NodeId nodeId) const;
 
-        [[nodiscard]] ConnectionRule connectionRule(NodeId nodeId, const LaneConnectionId& id) const;
+        bool initializeJunction(NodeId nodeId, std::span<const LaneConnection> generatedConnections);
 
-        void resetLane(NodeId nodeId, const LaneId& from);
+        bool addConnection(NodeId nodeId, const LaneConnectionId& id);
 
-        void resetJunction(NodeId nodeId);
+        bool removeConnection(NodeId nodeId, const LaneConnectionId& id);
 
-        void pruneInvalidOverrides(const RoadNetwork& network);
+        bool hasConnection(NodeId nodeId, const LaneConnectionId& id) const;
 
-        [[nodiscard]]
-        std::span<const LaneConnectionOverride> overrides() const
+        bool clearJunction(NodeId nodeId);
+
+        void regenerateJunction(NodeId nodeId);
+
+        void pruneInvalidConnections(const RoadNetwork& network);
+
+        std::span<const JunctionConnections> junctions() const
         {
-            return m_overrides;
+            return m_junctions;
         }
 
     private:
-        std::vector<LaneConnectionOverride> m_overrides;
+        JunctionConnections* findJunction(NodeId nodeId);
+
+        std::vector<JunctionConnections> m_junctions;
     };
 }

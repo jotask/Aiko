@@ -12,7 +12,7 @@ namespace ts
         constexpr float MinSampleDistance = 0.000001f;
     }
 
-    LaneNetwork LaneNetworkBuilder::build(const RoadLayout& layout, const LaneConnectionSettings& settings, const TrafficManager& traffic)
+    LaneNetwork LaneNetworkBuilder::build(const RoadLayout& layout, const LaneConnectionSettings& settings, TrafficManager& traffic)
     {
         LaneNetwork network;
 

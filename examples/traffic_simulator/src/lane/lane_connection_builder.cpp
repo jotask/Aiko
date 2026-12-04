@@ -353,7 +353,7 @@ namespace ts
         return std::nullopt;
     }
 
-    void LaneConnectionBuilder::build(LaneNetwork& network, const RoadLayout& layout, const LaneConnectionSettings& settings, const TrafficManager& traffic)
+    void LaneConnectionBuilder::build(LaneNetwork& network, const RoadLayout& layout, const LaneConnectionSettings& settings, TrafficManager& traffic)
     {
         network.clearConnections();
 
@@ -364,6 +364,32 @@ namespace ts
 
         for (const RoadJunctionGeometry& junction: layout.junctions)
         {
+
+            const JunctionConnections* stored = traffic.getJunction(junction.nodeId);
+
+            if (stored != nullptr)
+            {
+                for (const LaneConnectionDefinition& definition: stored->connections)
+                {
+                    const Lane* from = network.getLane(definition.id.from);
+                    const Lane* to   = network.getLane(definition.id.to);
+
+                    if (from == nullptr || to == nullptr)
+                    {
+                        continue;
+                    }
+
+                    auto connection = buildManualConnection(*from, *to, junction, settings);
+
+                    if (connection)
+                    {
+                        network.addConnection(std::move(*connection));
+                    }
+                }
+
+                continue;
+            }
+
             std::vector<const Lane*> incoming;
             std::vector<const Lane*> outgoing;
 
@@ -396,29 +422,6 @@ namespace ts
                         continue;
                     }
 
-                    const LaneConnectionId id{.from = from->id, .to = to->id};
-
-                    const ConnectionRule rule = traffic.connectionRule(junction.nodeId, id);
-
-                    if (rule == ConnectionRule::Disabled)
-                    {
-                        continue;
-                    }
-
-                    if (rule == ConnectionRule::Enabled)
-                    {
-                        auto connection = buildManualConnection(*from, *to, junction, settings);
-
-                        if (connection)
-                        {
-                            network.addConnection(std::move(*connection));
-                        }
-
-                        continue;
-                    }
-
-                    // No manual rule: use automatic generation.
-
                     const float angle = calculateTurnAngle(*from, *to);
 
                     if (!std::isfinite(angle))
@@ -450,6 +453,8 @@ namespace ts
                     }
                 }
             }
+
+            traffic.initializeJunction(junction.nodeId, network.connections());
         }
     }
 }

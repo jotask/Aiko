@@ -46,73 +46,115 @@ namespace ts
 
     void TrafficManager::clear()
     {
-        m_overrides.clear();
+        m_junctions.clear();
     }
 
-    bool TrafficManager::setConnectionRule(NodeId nodeId, const LaneConnectionId& id, ConnectionRule rule)
+    const JunctionConnections* TrafficManager::getJunction(NodeId nodeId) const
+    {
+        const auto it = std::find_if(m_junctions.begin(), m_junctions.end(), [nodeId](const JunctionConnections& junction) { return junction.nodeId == nodeId; });
+
+        return it != m_junctions.end() ? &*it : nullptr;
+    }
+
+    JunctionConnections* TrafficManager::findJunction(NodeId nodeId)
+    {
+        const auto it = std::find_if(m_junctions.begin(), m_junctions.end(), [nodeId](const JunctionConnections& junction) { return junction.nodeId == nodeId; });
+
+        return it != m_junctions.end() ? &*it : nullptr;
+    }
+
+    bool TrafficManager::initializeJunction(NodeId nodeId, std::span<const LaneConnection> generatedConnections)
+    {
+        if (nodeId == InvalidNodeId || getJunction(nodeId) != nullptr)
+        {
+            return false;
+        }
+
+        m_junctions.push_back({.nodeId = nodeId, .connections = {}});
+
+        for (const LaneConnection& connection: generatedConnections)
+        {
+            if (connection.nodeId != nodeId)
+            {
+                continue;
+            }
+
+            addConnection(nodeId, connection.id);
+        }
+
+        return true;
+    }
+
+    bool TrafficManager::hasConnection(NodeId nodeId, const LaneConnectionId& id) const
+    {
+        const JunctionConnections* junction = getJunction(nodeId);
+
+        if (junction == nullptr)
+        {
+            return false;
+        }
+
+        return std::any_of(junction->connections.begin(), junction->connections.end(), [&](const LaneConnectionDefinition& connection) { return connection.id == id; });
+    }
+
+    bool TrafficManager::addConnection(NodeId nodeId, const LaneConnectionId& id)
     {
         if (nodeId == InvalidNodeId || !id.from.isValid() || !id.to.isValid() || id.from == id.to)
         {
             return false;
         }
 
-        if (rule != ConnectionRule::Automatic && rule != ConnectionRule::Enabled && rule != ConnectionRule::Disabled)
+        JunctionConnections* junction = findJunction(nodeId);
+
+        if (junction == nullptr || hasConnection(nodeId, id))
         {
             return false;
         }
 
-        const auto it = std::find_if(m_overrides.begin(), m_overrides.end(), [&](const LaneConnectionOverride& entry) { return entry.nodeId == nodeId && entry.connectionId == id; });
-
-        if (rule == ConnectionRule::Automatic)
-        {
-            if (it != m_overrides.end())
-            {
-                m_overrides.erase(it);
-            }
-
-            return true;
-        }
-
-        if (it != m_overrides.end())
-        {
-            it->rule = rule;
-        }
-        else
-        {
-            m_overrides.push_back({.nodeId = nodeId, .connectionId = id, .rule = rule});
-        }
+        junction->connections.push_back({.id = id});
 
         return true;
     }
 
-    ConnectionRule TrafficManager::connectionRule(NodeId nodeId, const LaneConnectionId& id) const
+    bool TrafficManager::removeConnection(NodeId nodeId, const LaneConnectionId& id)
     {
-        const auto it = std::find_if(m_overrides.begin(), m_overrides.end(), [&](const LaneConnectionOverride& entry) { return entry.nodeId == nodeId && entry.connectionId == id; });
+        JunctionConnections* junction = findJunction(nodeId);
 
-        return it != m_overrides.end() ? it->rule : ConnectionRule::Automatic;
+        if (junction == nullptr)
+        {
+            return false;
+        }
+
+        return std::erase_if(junction->connections, [&](const LaneConnectionDefinition& connection) { return connection.id == id; }) > 0;
     }
 
-    void TrafficManager::resetLane(NodeId nodeId, const LaneId& from)
+    bool TrafficManager::clearJunction(NodeId nodeId)
     {
-        std::erase_if(m_overrides, [&](const LaneConnectionOverride& entry) { return entry.nodeId == nodeId && entry.connectionId.from == from; });
+        JunctionConnections* junction = findJunction(nodeId);
+
+        if (junction == nullptr)
+        {
+            return false;
+        }
+
+        junction->connections.clear();
+
+        return true;
     }
 
-    void TrafficManager::resetJunction(NodeId nodeId)
+    void TrafficManager::regenerateJunction(NodeId nodeId)
     {
-        std::erase_if(m_overrides, [nodeId](const LaneConnectionOverride& entry) { return entry.nodeId == nodeId; });
+        std::erase_if(m_junctions, [nodeId](const JunctionConnections& junction) { return junction.nodeId == nodeId; });
     }
 
-    void TrafficManager::pruneInvalidOverrides(const RoadNetwork& network)
+    void TrafficManager::pruneInvalidConnections(const RoadNetwork& network)
     {
-        std::erase_if(m_overrides,
-                      [&](const LaneConnectionOverride& entry)
-                      {
-                          if (network.getNode(entry.nodeId) == nullptr)
-                          {
-                              return true;
-                          }
+        std::erase_if(m_junctions, [&](const JunctionConnections& junction) { return network.getNode(junction.nodeId) == nullptr; });
 
-                          return !isLaneValidAtNode(network, entry.connectionId.from, entry.nodeId, true) || !isLaneValidAtNode(network, entry.connectionId.to, entry.nodeId, false);
-                      });
+        for (JunctionConnections& junction: m_junctions)
+        {
+            std::erase_if(junction.connections, [&](const LaneConnectionDefinition& connection) { return !isLaneValidAtNode(network, connection.id.from, junction.nodeId, true) || !isLaneValidAtNode(network, connection.id.to, junction.nodeId, false); });
+        }
     }
+
 }
