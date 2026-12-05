@@ -121,8 +121,9 @@ namespace ts
     };
     struct ParkingVisit
     {
-        float remaining  = 0;
-        VehicleType type = VehicleType::Car;
+        float remaining              = 0;
+        VehicleType type             = VehicleType::Car;
+        std::uint64_t pendingJourney = 0;
     };
     struct CityFacility
     {

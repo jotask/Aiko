@@ -1,12 +1,14 @@
 #pragma once
 
+#include "journey_ledger.h"
 #include "navigation/congestion_router.h"
 #include "vehicle/vehicle_system.h"
 #include "vehicle_receiver.h"
 #include "vehicle_spawner.h"
 
 #include <algorithm>
-#include <random>
+#include <cstdint>
+#include <map>
 #include <vector>
 
 namespace ts
@@ -59,13 +61,16 @@ namespace ts
         void restartScenarioTraffic()
         {
             m_totalSpawned = m_totalArrived = 0;
-            m_random.seed(42);
+            m_journeys                      = JourneyLedger{};
+            m_time                          = 0;
+            m_runSeed                       = m_seed;
             m_router.clear();
             m_rerouteElapsed = m_departureElapsed = 0;
             for (auto& s: m_spawners)
             {
-                s.spawned = 0;
-                s.elapsed = 0;
+                s.spawned         = 0;
+                s.elapsed         = std::isfinite(s.interval) && s.interval >= .1f ? std::clamp(s.initialElapsed, 0.0, double(s.interval)) : 0.0;
+                s.requestSequence = 0;
             }
             for (auto& r: m_receivers)
             {
@@ -98,6 +103,27 @@ namespace ts
         {
             m_liveRerouting = value;
         }
+        const JourneyLedger& journeys() const
+        {
+            return m_journeys;
+        }
+        double time() const
+        {
+            return m_time;
+        }
+        std::uint64_t seed() const
+        {
+            return m_seed;
+        }
+        void setSeed(std::uint64_t seed)
+        {
+            m_seed = seed;
+        } // applied on restart
+        void received(const Vehicle& v, double now)
+        {
+            m_journeys.arrive(v.id, now);
+            received(v.receiver, v.type);
+        }
         void received(TrafficEndpointId id, VehicleType type = VehicleType::Car)
         {
             ++m_totalArrived;
@@ -113,6 +139,8 @@ namespace ts
         {
             if (!std::isfinite(dt) || dt <= 0)
                 return;
+            m_time += dt;
+            m_journeys.reconcile(vehicles.vehicles(), m_time);
             for (auto& r: m_receivers)
                 r.facility.tick(dt);
             if (m_congestionRouting)
@@ -125,100 +153,203 @@ namespace ts
                     vehicles.rerouteCongestion(m_router, network);
                 }
             }
-            // Count already en-route vehicles against off-road parking capacity.
-            std::map<TrafficEndpointId, std::size_t> inbound;
-            for (const auto& v: vehicles.vehicles())
-                ++inbound[v.receiver];
+            // Cancel requests whose source/destination no longer exists. Disabled
+            // endpoints are held, not deleted. A removed facility visit is terminal.
+            for (const auto& [source, ids]: m_journeys.queues())
+                for (auto id: ids)
+                {
+                    const auto* r = m_journeys.get(id);
+                    if (!r || r->state != JourneyState::Pending)
+                        continue;
+                    const auto& q     = r->request;
+                    auto* site        = receiver(source);
+                    const bool exists = q.origin == JourneyOrigin::Spawner ? spawner(source) != nullptr : site && site->facility.configured() && site->facility.emitDepartures && std::any_of(site->facility.parked.begin(), site->facility.parked.end(), [&](const auto& p) { return p.pendingJourney == id; });
+                    if (!exists || (q.destination && !receiver(q.destination)))
+                        m_journeys.cancel(id, m_time, JourneyBlock::Removed);
+                }
+            m_journeys.compact();
+            // Exogenous arrivals are generated BEFORE capacity/admission checks.
+            // The keyed draw has no shared mutable RNG state.
+            for (std::size_t stream = 0; stream < m_spawners.size(); ++stream)
+            {
+                auto& s = m_spawners[stream];
+                if (!s.endpoint.enabled)
+                    continue;
+                if (!std::isfinite(s.interval) || s.interval < .1f || s.interval > 3600 || !std::isfinite(s.speedKmh) || s.speedKmh <= 0)
+                    continue;
+                s.elapsed += dt;
+                while (s.elapsed + 1e-7 >= s.interval)
+                {
+                    s.elapsed = std::max(0.0, s.elapsed - double(s.interval));
+                    JourneyRequest q{s.endpoint.id, s.destination, JourneyOrigin::Spawner, s.vehicleType, s.driverStyle, s.speedKmh / 3.6f, m_time, false, s.requestSequence++};
+                    if (!q.destination)
+                    {
+                        std::vector<TrafficEndpointId> candidates;
+                        for (const auto& r: m_receivers)
+                            if (r.endpoint.enabled && r.facility.accepts(q.type) && (!s.freightOnly || (q.type != VehicleType::Car && (r.facility.kind == FacilityKind::Commercial || r.facility.kind == FacilityKind::Industrial))) && findTrafficRoute(m_graph, network, s.endpoint, r.endpoint))
+                                candidates.push_back(r.endpoint.id);
+                        if (!candidates.empty())
+                            q.destination = candidates[journeyDraw(m_runSeed, stream, q.streamSequence) % candidates.size()];
+                    }
+                    const auto* dest      = receiver(q.destination);
+                    const bool compatible = dest && dest->facility.accepts(q.type) && (!s.freightOnly || (q.type != VehicleType::Car && (dest->facility.kind == FacilityKind::Commercial || dest->facility.kind == FacilityKind::Industrial)));
+                    m_journeys.create(q, !dest ? JourneyBlock::NoDestination : !compatible ? JourneyBlock::InvalidConfig : JourneyBlock::None);
+                }
+            }
+            // Endogenous departures are linked to a parked visit and cannot
+            // release capacity until the vehicle really enters the network.
             m_departureElapsed += dt;
             if (m_departureElapsed >= 1.0f)
             {
-                m_departureElapsed = 0;
+                m_departureElapsed -= 1.0f;
                 for (auto& site: m_receivers)
                 {
                     auto& f = site.facility;
                     if (!site.endpoint.enabled || !f.configured() || !f.emitDepartures)
                         continue;
-                    const auto ready = std::find_if(f.parked.begin(), f.parked.end(), [](const auto& p) { return p.remaining <= 0; });
-                    if (ready == f.parked.end())
-                        continue;
-                    LaneId reverse    = site.endpoint.lane;
-                    reverse.direction = reverse.direction == LaneDirection::Forward ? LaneDirection::Backward : LaneDirection::Forward;
-                    reverse.index     = 0;
-                    // Prefer the reverse direction, but also try the current
-                    // direction if a valid route exists on a one-way street.
-                    for (const auto& originId: {reverse, site.endpoint.lane})
+                    for (auto& p: f.parked)
                     {
-                        const auto* lane = network.getLane(originId);
-                        if (!lane || lane->length <= 0)
+                        if (p.remaining > 0)
                             continue;
-                        const float fraction = originId == site.endpoint.lane ? site.endpoint.fraction : 1.0f - site.endpoint.fraction;
-                        const TrafficEndpoint origin{site.endpoint.id, originId, fraction, true};
-                        const auto properties = vehicles.calibratedProperties(ready->type, DriverStyle::Normal);
-                        if (!vehicles.canSpawn(network, originId, fraction * lane->length, properties.length, properties.driver.minimumGap))
+                        const auto* existing = m_journeys.get(p.pendingJourney);
+                        if (existing && existing->state == JourneyState::Pending)
                             continue;
-                        bool departed = false;
-                        for (const auto& exit: m_receivers)
-                        {
-                            if (!exit.endpoint.enabled || exit.facility.configured() || exit.endpoint.id == site.endpoint.id)
-                                continue;
-                            auto route = m_congestionRouting ? m_router.find(m_graph, network, origin, exit.endpoint) : findTrafficRoute(m_graph, network, origin, exit.endpoint);
-                            if (!route)
-                                continue;
-                            if (vehicles.spawn(std::move(*route), site.endpoint.id, exit.endpoint.id, 40.0f / 3.6f, network, ready->type, DriverStyle::Normal))
-                            {
-                                ++m_totalSpawned;
-                                ++inbound[exit.endpoint.id];
-                                ++f.departures;
-                                f.parked.erase(ready);
-                                departed = true;
-                                break;
-                            }
-                        }
-                        if (departed)
-                            break;
+                        // Explicitly rejected requests remain terminal until the
+                        // next restart; removed destinations can be reconsidered.
+                        if (existing && existing->state == JourneyState::Rejected)
+                            continue;
+                        JourneyRequest q{site.endpoint.id, 0, JourneyOrigin::Facility, p.type, DriverStyle::Normal, 40.0f / 3.6f, m_time};
+                        p.pendingJourney = m_journeys.create(q);
+                        break; // bounded generation per facility
                     }
                 }
             }
-            for (auto& s: m_spawners)
+            std::map<TrafficEndpointId, std::size_t> inbound;
+            for (const auto& v: vehicles.vehicles())
+                ++inbound[v.receiver];
+            // FIFO per origin, oldest head first across origins. A blocked
+            // source does not prevent independent sources from being served.
+            // Avoid systematic starvation when several streams share an entry.
+            std::vector<JourneyId> heads;
+            for (const auto& [source, ids]: m_journeys.queues())
             {
-                if (!s.endpoint.enabled || !network.getLane(s.endpoint.lane))
+                (void) source;
+                if (!ids.empty())
+                    heads.push_back(ids.front());
+            }
+            std::sort(heads.begin(), heads.end(),
+                      [&](auto a, auto b)
+                      {
+                          const auto* x = m_journeys.get(a);
+                          const auto* y = m_journeys.get(b);
+                          return x->request.requestedAt != y->request.requestedAt ? x->request.requestedAt < y->request.requestedAt : a < b;
+                      });
+            for (auto id: heads)
+            {
+                auto* r = m_journeys.get(id);
+                if (!r || r->state != JourneyState::Pending)
                     continue;
-                const float interval = std::max(0.1f, s.interval);
-                s.elapsed += dt;
-                if (s.elapsed < interval)
-                    continue;
-                s.elapsed = 0.0f; // no burst after a blocked spawn
-                if (vehicles.vehicles().size() >= VehicleSystem::MaxVehicles)
-                    continue;
-                const auto* lane      = network.getLane(s.endpoint.lane);
-                const float origin    = s.endpoint.fraction * lane->length;
-                const auto properties = vehicles.calibratedProperties(s.vehicleType, s.driverStyle);
-                if (!vehicles.canSpawn(network, s.endpoint.lane, origin, properties.length, properties.driver.minimumGap))
-                    continue;
-                // Shuffle receiver indices, then take the first reachable one.
-                std::vector<std::size_t> candidates;
-                for (std::size_t i = 0; i < m_receivers.size(); ++i)
+                auto& q                = r->request;
+                const auto source      = q.source;
+                auto* s                = spawner(source);
+                auto* site             = receiver(source);
+                TrafficEndpoint origin = q.origin == JourneyOrigin::Spawner ? s->endpoint : site->endpoint;
+                if (!origin.enabled)
                 {
-                    const auto& r = m_receivers[i].endpoint;
-                    if (r.enabled && (s.destination == 0 || s.destination == r.id) && m_receivers[i].facility.accepts(s.vehicleType) && m_receivers[i].facility.available(inbound[r.id]) && (!s.freightOnly || (s.vehicleType != VehicleType::Car && (m_receivers[i].facility.kind == FacilityKind::Commercial || m_receivers[i].facility.kind == FacilityKind::Industrial))))
-                        candidates.push_back(i);
+                    m_journeys.block(r->id, JourneyBlock::SourceDisabled);
+                    continue;
                 }
-                std::shuffle(candidates.begin(), candidates.end(), m_random);
-                for (const auto index: candidates)
+                if (q.origin == JourneyOrigin::Facility)
                 {
-                    const auto& r = m_receivers[index].endpoint;
-                    auto trip     = m_congestionRouting ? m_router.find(m_graph, network, s.endpoint, r) : findTrafficRoute(m_graph, network, s.endpoint, r);
-                    if (!trip)
-                        continue;
-                    if (vehicles.spawn(std::move(*trip), s.endpoint.id, r.id, s.speedKmh / 3.6f, network, s.vehicleType, s.driverStyle))
+                    auto reverse           = origin;
+                    reverse.lane.direction = origin.lane.direction == LaneDirection::Forward ? LaneDirection::Backward : LaneDirection::Forward;
+                    reverse.lane.index     = 0;
+                    reverse.fraction       = 1.0f - origin.fraction;
+                    if (!q.destination)
                     {
-                        ++s.spawned;
-                        ++m_totalSpawned;
-                        ++inbound[r.id];
+                        for (const auto& o: {reverse, origin})
+                        {
+                            for (const auto& exit: m_receivers)
+                                if (exit.endpoint.enabled && !exit.facility.configured() && exit.endpoint.id != source && findTrafficRoute(m_graph, network, o, exit.endpoint))
+                                {
+                                    q.destination   = exit.endpoint.id;
+                                    q.reverseOrigin = o.lane != origin.lane;
+                                    break;
+                                }
+                            if (q.destination)
+                                break;
+                        }
                     }
-                    break;
+                    if (q.reverseOrigin)
+                        origin = reverse;
+                }
+                auto* dest = receiver(q.destination);
+                if (!dest)
+                {
+                    m_journeys.block(r->id, JourneyBlock::NoDestination);
+                    continue;
+                }
+                if (!dest->endpoint.enabled)
+                {
+                    m_journeys.block(r->id, JourneyBlock::DestinationDisabled);
+                    continue;
+                }
+                if (!dest->facility.accepts(q.type) || (q.origin == JourneyOrigin::Facility && dest->facility.configured()))
+                {
+                    m_journeys.block(r->id, JourneyBlock::InvalidConfig);
+                    continue;
+                }
+                if (!dest->facility.available(inbound[q.destination]))
+                {
+                    m_journeys.block(r->id, JourneyBlock::FacilityFull);
+                    continue;
+                }
+                if (vehicles.vehicles().size() >= VehicleSystem::MaxVehicles)
+                {
+                    m_journeys.block(r->id, JourneyBlock::VehicleLimit);
+                    continue;
+                }
+                const auto* lane = network.getLane(origin.lane);
+                if (!lane)
+                {
+                    m_journeys.block(r->id, JourneyBlock::NoRoute);
+                    continue;
+                }
+                const auto properties = vehicles.calibratedProperties(q.type, q.style);
+                if (!vehicles.canSpawn(network, origin.lane, origin.fraction * lane->length, properties.length, properties.driver.minimumGap))
+                {
+                    m_journeys.block(r->id, JourneyBlock::EntryFull);
+                    continue;
+                }
+                auto trip = m_congestionRouting ? m_router.find(m_graph, network, origin, dest->endpoint) : findTrafficRoute(m_graph, network, origin, dest->endpoint);
+                if (!trip)
+                {
+                    m_journeys.block(r->id, JourneyBlock::NoRoute);
+                    continue;
+                }
+                const double metres = trip->route.length;
+                if (!vehicles.spawn(std::move(*trip), source, q.destination, q.desiredSpeed, network, q.type, q.style))
+                {
+                    m_journeys.block(r->id, JourneyBlock::EntryFull);
+                    continue;
+                }
+                m_journeys.admit(r->id, vehicles.vehicles().back().id, m_time, metres);
+                ++m_totalSpawned;
+                ++inbound[q.destination];
+                if (q.origin == JourneyOrigin::Spawner)
+                    ++s->spawned;
+                else
+                {
+                    auto& f = site->facility;
+                    auto p  = std::find_if(f.parked.begin(), f.parked.end(), [&](const auto& visit) { return visit.pendingJourney == r->id; });
+                    if (p != f.parked.end())
+                    {
+                        f.parked.erase(p);
+                        ++f.departures;
+                    }
                 }
             }
+            m_journeys.compact();
         }
 
     private:
@@ -230,6 +361,18 @@ namespace ts
         CongestionRouter m_router;
         bool m_congestionRouting = true, m_liveRerouting = false;
         float m_rerouteElapsed = 0, m_departureElapsed = 0;
-        std::mt19937 m_random{42};
+        JourneyLedger m_journeys;
+        double m_time        = 0;
+        std::uint64_t m_seed = 42, m_runSeed = 42;
+        VehicleSpawner* spawner(TrafficEndpointId id)
+        {
+            auto i = std::find_if(m_spawners.begin(), m_spawners.end(), [&](const auto& s) { return s.endpoint.id == id; });
+            return i == m_spawners.end() ? nullptr : &*i;
+        }
+        VehicleReceiver* receiver(TrafficEndpointId id)
+        {
+            auto i = std::find_if(m_receivers.begin(), m_receivers.end(), [&](const auto& r) { return r.endpoint.id == id; });
+            return i == m_receivers.end() ? nullptr : &*i;
+        }
     };
 }

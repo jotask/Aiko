@@ -37,9 +37,7 @@ namespace ts
         if (action==SandboxAction::None) return;
         if (action==SandboxAction::RestartTraffic)
         {
-            m_vehicles.restartScenarioTraffic();
-            m_demand.restartScenarioTraffic();
-            m_statistics=TrafficStatistics{};
+            m_world.restartTraffic();
             m_simulationClock=SimulationClock{};
             
             m_lastSimulationUpdate={};
@@ -50,7 +48,7 @@ namespace ts
         std::string error;
         if (action==SandboxAction::Save)
         {
-            const bool ok=ScenarioPersistence::save(m_sandbox.path(),m_network,m_trafficManager,m_laneNetwork,m_demand,m_vehicles,m_editor.settings().laneConnectionSettings,error);
+            const bool ok=ScenarioPersistence::save(m_sandbox.path(),m_world.roads,m_world.traffic,m_world.lanes,m_world.demand,m_world.vehicles,m_editor.settings().laneConnectionSettings,error);
             m_sandbox.status=ok?"Scenario definition saved":error;
             return;
         }
@@ -61,20 +59,17 @@ namespace ts
         const bool ok=file.empty()?buildScenario(preset,next,error):ScenarioPersistence::load(file,next,error);
         if (!ok) { m_sandbox.status=error; return; }
         m_activePreset=preset; m_loadedScenario=file;
-        m_network=std::move(next.roads);
-        m_trafficManager=std::move(next.traffic);
-        m_laneNetwork=std::move(next.lanes);
-        m_vehicles=std::move(next.vehicles);
-        m_demand=std::move(next.demand);
+        m_world=std::move(next);
+        m_world.restartTraffic();
         
         m_camera->getCamera().position={0.0f,0.0f,160.0f};
         m_camera->getCamera().target={0.0f,0.0f,0.0f};
-        m_editor.resetForScenario(next.connectionSettings,m_network.junctionCornerRadius());
+        m_editor.resetForScenario(m_world.connectionSettings,m_world.roads.junctionCornerRadius());
         m_laneConnectionEditor.clearSelection();
         m_routeInspector=RouteInspector{};
         m_endpointEditor.clearSelection();
         m_sandbox.clearSelection();
-        m_statistics=TrafficStatistics{};
+        
         m_simulationClock=SimulationClock{};
         
         
@@ -94,14 +89,14 @@ namespace ts
         auto& camera = m_camera->getCamera();
 
         // The road editor continues to handle camera navigation.
-        m_editor.update(input(), m_network, m_trafficManager, m_layout, camera, viewportSize);
+        m_editor.update(input(), m_world.roads, m_world.traffic, m_layout, camera, viewportSize);
 
         const auto& settings = m_editor.settings();
 
         if (settings.mode == RoadEditorMode::LaneConnections)
         {
             rebuildNetworksIfNeeded();
-            m_laneConnectionEditor.update(input(), m_network, m_layout, m_laneNetwork, m_trafficManager, settings.laneConnectionSettings, camera, viewportSize);
+            m_laneConnectionEditor.update(input(), m_world.roads, m_layout, m_world.lanes, m_world.traffic, settings.laneConnectionSettings, camera, viewportSize);
         }
         else
         {
@@ -109,47 +104,45 @@ namespace ts
         }
 
         rebuildNetworksIfNeeded();
-        m_endpointEditor.update(input(), camera, viewportSize, settings.mode, m_laneNetwork, m_demand);
-        m_sandbox.update(input(),camera,viewportSize,settings.mode,m_network,m_laneNetwork,m_vehicles);
+        m_endpointEditor.update(input(), camera, viewportSize, settings.mode, m_world.lanes, m_world.demand);
+        m_sandbox.update(input(),camera,viewportSize,settings.mode,m_world.roads,m_world.lanes,m_world.vehicles);
         const auto now = std::chrono::steady_clock::now();
         const double elapsed = m_lastSimulationUpdate == std::chrono::steady_clock::time_point{} ? 0.0 :
             std::chrono::duration<double>(now - m_lastSimulationUpdate).count();
         m_lastSimulationUpdate = now;
         m_simulationClock.advance(elapsed, m_simulationPaused, m_simulationSpeed, [&](float dt)
         {
-            m_vehicles.update(dt,m_laneNetwork,[&](TrafficEndpointId id,VehicleType type){m_demand.received(id,type);});
-            m_demand.update(dt, m_laneNetwork, m_vehicles);
-            m_statistics.tick(dt,m_vehicles,m_demand);
+            (void)dt;
+            m_world.step();
         });
     }
 
     void TrafficSimulator::rebuildNetworksIfNeeded()
     {
         const auto& settings   = m_editor.settings();
-        const bool layoutDirty = !m_networksInitialized || m_builtRoadRevision != m_network.revision() || m_builtCornerRadius != settings.junctionCornerRadius;
+        const bool layoutDirty = !m_networksInitialized || m_builtRoadRevision != m_world.roads.revision() || m_builtCornerRadius != settings.junctionCornerRadius;
 
         if (layoutDirty)
         {
-            m_trafficManager.pruneInvalidConnections(m_network);
-            m_layout            = RoadLayoutBuilder::build(m_network, m_network.junctionCornerRadius());
-            m_builtRoadRevision = m_network.revision();
+            m_world.traffic.pruneInvalidConnections(m_world.roads);
+            m_layout            = RoadLayoutBuilder::build(m_world.roads, m_world.roads.junctionCornerRadius());
+            m_builtRoadRevision = m_world.roads.revision();
             m_builtCornerRadius = settings.junctionCornerRadius;
             ++m_layoutBuildCount;
         }
 
-        const bool lanesDirty = layoutDirty || m_builtTrafficRevision != m_trafficManager.revision() || m_builtConnectionSettings != settings.laneConnectionSettings;
+        const bool lanesDirty = layoutDirty || m_builtTrafficRevision != m_world.traffic.revision() || m_builtConnectionSettings != settings.laneConnectionSettings;
 
         if (lanesDirty)
         {
-            auto nextLaneNetwork = LaneNetworkBuilder::build(m_layout, settings.laneConnectionSettings, m_trafficManager);
+            auto nextLaneNetwork = LaneNetworkBuilder::build(m_layout, settings.laneConnectionSettings, m_world.traffic);
             // Building initializes previously unseen junctions, which changes the manager revision.
-            m_builtTrafficRevision    = m_trafficManager.revision();
+            m_builtTrafficRevision    = m_world.traffic.revision();
             m_builtConnectionSettings = settings.laneConnectionSettings;
             ++m_laneBuildCount;
-            m_demand.networkChanged(m_laneNetwork, nextLaneNetwork, m_vehicles, m_network.pendingSplits());
-            m_laneNetwork = std::move(nextLaneNetwork);
-            m_network.clearPendingSplits();
-            m_routeInspector.networkChanged(m_laneNetwork);
+            m_world.connectionSettings=settings.laneConnectionSettings;
+            m_world.publishLanes(std::move(nextLaneNetwork));
+            m_routeInspector.networkChanged(m_world.lanes);
         }
 
         m_networksInitialized = true;
@@ -179,7 +172,7 @@ namespace ts
 
         m_roadMesh.render(renderer(), std::make_tuple(m_layoutBuildCount, roadRenderSettings.showLaneMarkings, roadRenderSettings.showDirectionArrows, roadRenderSettings.showNodes), [&]()
         {
-            RoadRenderer::render(renderer(), m_network, m_layout, roadRenderSettings);
+            RoadRenderer::render(renderer(), m_world.roads, m_layout, roadRenderSettings);
         });
 
         if (editingConnections)
@@ -187,21 +180,21 @@ namespace ts
             // Only render connections at the selected junction.
             m_connectionEditorMesh.render(renderer(), [&]()
             {
-                m_laneConnectionEditor.render(renderer(), m_network, m_layout, m_laneNetwork, m_trafficManager, settings.laneConnectionSettings);
+                m_laneConnectionEditor.render(renderer(), m_world.roads, m_layout, m_world.lanes, m_world.traffic, settings.laneConnectionSettings);
             });
         }
         else
         {
             m_editorMesh.render(renderer(), [&]()
             {
-                m_editor.render(renderer(), m_network, m_layout);
+                m_editor.render(renderer(), m_world.roads, m_layout);
             });
 
             if (settings.showLaneNetwork)
             {
                 m_laneMesh.render(renderer(), m_laneBuildCount, [&]()
                 {
-                    LaneRenderer::render(renderer(), m_laneNetwork);
+                    LaneRenderer::render(renderer(), m_world.lanes);
                 });
             }
 
@@ -209,35 +202,35 @@ namespace ts
             {
                 m_connectionMesh.render(renderer(), m_laneBuildCount, [&]()
                 {
-                    LaneRenderer::renderConnections(renderer(), m_laneNetwork);
+                    LaneRenderer::renderConnections(renderer(), m_world.lanes);
                 });
             }
         }
 
         if (!editingConnections && m_workspace.showRoute()) { m_routeMesh.render(renderer(), [&]()
             {
-                m_routeInspector.render(renderer(), m_laneNetwork);
+                m_routeInspector.render(renderer(), m_world.lanes);
             });
             
         }
 
         if (m_workspace.showVehicles() || (settings.mode==RoadEditorMode::SandboxTools && m_sandbox.tool()==SandboxTool::InspectVehicle)) { m_vehicleMesh.render(renderer(), [&]()
             {
-                VehicleRenderer::render(renderer(),m_vehicles,m_laneNetwork); });
+                VehicleRenderer::render(renderer(),m_world.vehicles,m_world.lanes); });
         }
         {
             m_endpointMesh.render(renderer(),[&]()
             {
                 if (m_workspace.showWorldOverlays() || settings.mode==RoadEditorMode::PlaceSpawner || settings.mode==RoadEditorMode::PlaceReceiver)
-                    m_endpointEditor.render(renderer(),m_laneNetwork,m_demand,settings.mode,m_vehicles);
-                m_sandbox.render(renderer(),m_network,m_layout,m_laneNetwork,m_vehicles);
+                    m_endpointEditor.render(renderer(),m_world.lanes,m_world.demand,settings.mode,m_world.vehicles);
+                m_sandbox.render(renderer(),m_world.roads,m_layout,m_world.lanes,m_world.vehicles);
             });
             
         }
 
         m_workspace.render(m_editor,m_laneConnectionEditor,m_endpointEditor,m_sandbox,
-            m_routeInspector,m_network,m_trafficManager,m_laneNetwork,m_demand,m_vehicles,
-            m_statistics,m_simulationClock,m_simulationPaused,m_simulationSpeed);
+            m_routeInspector,m_world.roads,m_world.traffic,m_world.lanes,m_world.demand,m_world.vehicles,
+            m_world.statistics,m_simulationClock,m_simulationPaused,m_simulationSpeed);
     }
 
 }

@@ -327,8 +327,17 @@ namespace ts
                 ImGui::EndPopup();
             }
         }
-        void renderAuditPanel(const TrafficStatistics& statistics)
+        void renderAuditPanel(const TrafficStatistics& statistics, const TrafficDemandSystem& demand)
         {
+            ImGui::SeparatorText("Journey lifecycle");
+            const auto& j = demand.journeys().counts();
+            ImGui::Text("Requested: %llu | Queued: %llu", static_cast<unsigned long long>(j.requested), static_cast<unsigned long long>(j.pending));
+            ImGui::Text("Active: %llu | Arrived: %llu", static_cast<unsigned long long>(j.active), static_cast<unsigned long long>(j.arrived));
+            ImGui::Text("Cancelled: %llu | Rejected: %llu", static_cast<unsigned long long>(j.cancelled), static_cast<unsigned long long>(j.rejected));
+            ImGui::Text("Completed trips: mean queue %.2fs / travel %.2fs", j.meanQueue(), j.meanTravel());
+            ImGui::InputText("Journey CSV", m_journeyCsv, sizeof(m_journeyCsv));
+            if (ImGui::Button("Export journey CSV"))
+                status = demand.journeys().exportCsv(m_journeyCsv) ? "Journey CSV exported" : "Journey CSV write failed";
             ImGui::SeparatorText("Audit (one-second samples)");
             const auto& s = statistics.latest();
             ImGui::Text("Active: %zu | Stopped: %zu | Inside: %zu", s.active, s.stopped, s.insideStopped);
@@ -558,7 +567,8 @@ namespace ts
         bool m_openConfirmation       = false;
         std::optional<VehicleId> m_selected;
         std::optional<LaneId> m_hoverLane;
-        char m_file[256] = "traffic_sandbox.scenario";
-        char m_csv[256]  = "traffic_audit.csv";
+        char m_file[256]       = "traffic_sandbox.scenario";
+        char m_csv[256]        = "traffic_audit.csv";
+        char m_journeyCsv[256] = "traffic_journeys.csv";
     };
 }

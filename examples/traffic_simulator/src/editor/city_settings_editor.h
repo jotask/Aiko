@@ -31,6 +31,11 @@ namespace ts
                 vehicles.setCalibration(c);
             ImGui::TextWrapped("Calibration applies to existing and new drivers. Adaptive greens update at cycle boundaries, without changing protected movement membership.");
             ImGui::Text("Strategic changes started: %llu", static_cast<unsigned long long>(vehicles.strategicLaneChanges()));
+            ImGui::SeparatorText("Demand reproducibility");
+            unsigned long long seed = demand.seed();
+            if (ImGui::InputScalar("Random seed (next restart)", ImGuiDataType_U64, &seed))
+                demand.setSeed(seed);
+            ImGui::TextWrapped("Restart traffic to apply the seed. Existing queued and active journeys are unchanged by seed edits.");
             ImGui::SeparatorText("Routing");
             bool routing = demand.congestionRouting(), live = demand.liveRerouting();
             if (ImGui::Checkbox("Travel-time route costs", &routing))

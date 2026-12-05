@@ -10,6 +10,7 @@
 #include "junction_flow_model.h"
 #include "junction_right_of_way.h"
 #include "junction_traffic_rules.h"
+#include "lane_change_planner.h"
 #include "mobil_model.h"
 #include "movement_signal_program.h"
 #include "navigation/congestion_router.h"
@@ -18,6 +19,7 @@
 #include "road_continuation_model.h"
 #include "traffic_flow_policy.h"
 #include "vehicle.h"
+#include "vehicle_dynamics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1026,45 +1028,7 @@ namespace ts
 
         std::optional<LaneChange> proposeLaneChange(const Vehicle& v, const Lane& from, const Lane& to, const LaneNetwork& network, float length, bool& strategic) const
         {
-            strategic = false;
-            if (!compatibleLaneChangeGeometry(from, to) || v.width > to.width || v.distance + length + RequestDistance + v.length * .5f > std::min(from.length, to.length))
-                return std::nullopt;
-            const auto& route       = v.trip.route;
-            const auto* destination = network.getLane(route.lanes.back());
-            if (!destination || destination->length <= 0)
-                return std::nullopt;
-            const TrafficEndpoint origin{0, to.id, v.distance / to.length, true};
-            const TrafficEndpoint receiver{v.receiver, destination->id, v.trip.endDistance / destination->length, true};
-            auto trip = findTrafficRoute(m_laneChangeGraph, network, origin, receiver);
-            if (!trip || trip->route.lanes.empty())
-                return std::nullopt;
-            if (trip->route.lanes.size() == 1 && trip->endDistance < v.distance + length + v.length * .5f)
-                return std::nullopt;
-            double remaining = 0;
-            for (std::size_t i = v.laneIndex; i < route.lanes.size(); ++i)
-            {
-                const auto* l = network.getLane(route.lanes[i]);
-                if (!l)
-                    return std::nullopt;
-                remaining += std::max(0.0f, (i + 1 == route.lanes.size() ? v.trip.endDistance : l->length) - (i == v.laneIndex ? v.distance : 0));
-                if (i < route.connections.size())
-                {
-                    const auto* c = network.getConnection(route.connections[i]);
-                    if (!c)
-                        return std::nullopt;
-                    remaining += c->length;
-                }
-            }
-            strategic = m_calibration.mandatoryLanes && CityFlowPolicy::strategicLane(static_cast<float>(remaining), static_cast<float>(trip->route.length));
-            if (!strategic)
-            {
-                if (v.laneIndex + 1 >= route.lanes.size() || trip->route.lanes.size() < 2)
-                    return std::nullopt;
-                const auto next = route.lanes[v.laneIndex + 1], replacement = trip->route.lanes[1];
-                if (next.segmentId != replacement.segmentId || next.direction != replacement.direction)
-                    return std::nullopt;
-            }
-            return LaneChange{std::move(*trip), v.distance, length};
+            return LaneChangePlanner::propose(v, from, to, network, length, strategic, m_laneChangeGraph, m_calibration, RequestDistance);
         }
 
         void startLaneChanges(float dt, const LaneNetwork& network, Occupancy& occupancy)
@@ -1974,23 +1938,10 @@ namespace ts
                     if (lane)
                         target = std::min(target, lane->speedLimit);
                 }
-                const float a   = IntelligentDriverModel::acceleration(v.speed, target, leader.gap, leader.speed, v.driver);
-                float nextSpeed = std::max(0.0f, v.speed + a * dt);
-                if (v.speed <= target)
-                    nextSpeed = std::min(nextSpeed, target);
-                float travel           = (v.speed + nextSpeed) * 0.5f * dt;
-                const bool hardLimited = travel > leader.travelLimit;
-                if (hardLimited)
-                {
-                    travel = leader.travelLimit;
-                    // Hard safety guard may brake more strongly than IDM.
-                    nextSpeed = std::min(nextSpeed, travel / dt);
-                }
-                if (v.laneChange)
-                {
-                    const float remaining = std::max(0.0f, v.laneChange->startDistance + v.laneChange->length - v.distance);
-                    travel                = std::min(travel, remaining);
-                }
+                const float lateralRemaining = v.laneChange ? std::max(0.0f, v.laneChange->startDistance + v.laneChange->length - v.distance) : Infinity;
+                const auto integrated        = integrateVehicle(dt, v.speed, target, leader.gap, leader.speed, v.driver, leader.travelLimit, lateralRemaining);
+                const float nextSpeed = integrated.speed, travel = integrated.distance;
+                const bool hardLimited    = integrated.hardLimited;
                 auto& diagnostic          = m_diagnostics[v.id];
                 diagnostic.targetSpeed    = target;
                 diagnostic.leaderGap      = leader.gap;
@@ -2011,7 +1962,9 @@ namespace ts
                               const auto result = advance(v, motion.distance, network);
                               if (result == Result::Arrived)
                               {
-                                  if constexpr (std::is_invocable_v<Arrival&, TrafficEndpointId, VehicleType>)
+                                  if constexpr (std::is_invocable_v<Arrival&, const Vehicle&>)
+                                      arrival(static_cast<const Vehicle&>(v));
+                                  else if constexpr (std::is_invocable_v<Arrival&, TrafficEndpointId, VehicleType>)
                                       arrival(v.receiver, v.type);
                                   else
                                       arrival(v.receiver);

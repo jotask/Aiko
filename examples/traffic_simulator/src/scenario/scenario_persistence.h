@@ -63,8 +63,8 @@ namespace ts
                 error = "Cannot open temporary scenario file";
                 return false;
             }
-            out << std::setprecision(std::numeric_limits<float>::max_digits10);
-            out << "AIKO_TRAFFIC_SCENARIO 3\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
+            out << std::setprecision(std::numeric_limits<double>::max_digits10);
+            out << "AIKO_TRAFFIC_SCENARIO 4\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
             out << "NODES " << roads.nodes().size() << '\n';
             for (const auto& n: roads.nodes())
                 out << n.id << ' ' << n.position.x << ' ' << n.position.y << '\n';
@@ -155,6 +155,10 @@ namespace ts
             for (std::size_t i = 0; i < demand.spawners().size(); ++i)
                 if (demand.spawners()[i].freightOnly)
                     out << i << '\n';
+            out << "DEMAND_SEED " << demand.seed() << '\n';
+            out << "SPAWNER_OFFSETS " << demand.spawners().size() << '\n';
+            for (const auto& sp: demand.spawners())
+                out << std::min(double(sp.interval), std::max(0.0, sp.initialElapsed)) << '\n';
             out << "END\n";
             out.close();
             if (!out)
@@ -187,7 +191,7 @@ namespace ts
             int version        = 0;
             std::size_t n      = 0;
             const auto section = [&](const char* name, std::size_t maximum) { return bool(in >> tag >> n) && tag == name && n <= maximum; };
-            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2 && version != 3))
+            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2 && version != 3 && version != 4))
                 return fail("Unsupported or unreadable scenario");
             float radius = 0;
             bool mobil = false, predict = false, row = false, gap = false;
@@ -377,7 +381,7 @@ namespace ts
                         return fail("Movement program conflicts or has missing movements");
                 }
             }
-            if (version == 3)
+            if (version >= 3)
             {
                 TrafficCalibration p{};
                 bool cost = false, live = false;
@@ -426,12 +430,29 @@ namespace ts
                     w.demand.spawners()[index].freightOnly = true;
                 }
             }
+            if (version >= 4)
+            {
+                std::uint64_t seed;
+                if (!(in >> tag >> seed) || tag != "DEMAND_SEED")
+                    return fail("Invalid demand seed");
+                w.demand.setSeed(seed);
+                if (!section("SPAWNER_OFFSETS", 10000) || n != w.demand.spawners().size())
+                    return fail("Invalid spawner offset section");
+                for (auto& sp: w.demand.spawners())
+                {
+                    double offset;
+                    if (!(in >> offset) || !std::isfinite(offset) || offset < 0 || offset > sp.interval)
+                        return fail("Invalid spawner offset");
+                    sp.initialElapsed = sp.elapsed = offset;
+                }
+            }
             if (!(in >> tag) || tag != "END" || (in >> tag))
                 return fail("Invalid scenario terminator");
             w.vehicles.setMobilEnabled(mobil);
             w.vehicles.setPredictiveApproachEnabled(predict);
             w.vehicles.setRightOfWayEnabled(row);
             w.vehicles.setGapAcceptanceEnabled(gap);
+            w.restartTraffic();
             return true;
         }
     };

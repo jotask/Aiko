@@ -9,7 +9,9 @@ namespace ts
         TrafficEndpoint endpoint;
         float interval                = 3.0f;
         float speedKmh                = 30.0f;
-        float elapsed                 = 0.0f;
+        double elapsed                = 0.0;
+        double initialElapsed         = 0.0; // definition, not live timer
+        std::uint64_t requestSequence = 0;
         TrafficEndpointId destination = 0; // 0 = any reachable receiver
         std::uint64_t spawned         = 0;
         VehicleType vehicleType       = VehicleType::Car;

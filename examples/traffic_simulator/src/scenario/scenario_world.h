@@ -4,6 +4,7 @@
 #include "lane/lane_network_builder.h"
 #include "road/demo_road_network.h"
 #include "road/road_layout_builder.h"
+#include "simulation/simulation_world.h"
 #include "traffic/traffic_manager.h"
 
 #include <algorithm>
@@ -33,24 +34,7 @@ namespace ts
     inline constexpr const char* ScenarioNames[] = {"Empty sandbox", "IDM following", "MOBIL overtaking", "Uncontrolled intersection", "Priority and yield", "All-way STOP", "Traffic lights", "Merge laboratory", "Roundabout laboratory", "City stress test", "City services laboratory"};
 
     // A staged world: failed preset generation or loading cannot destroy the live world.
-    struct ScenarioWorld
-    {
-        RoadNetwork roads;
-        TrafficManager traffic;
-        TrafficDemandSystem demand;
-        VehicleSystem vehicles;
-        LaneNetwork lanes;
-        LaneConnectionSettings connectionSettings{};
-
-        void rebuild()
-        {
-            auto layout = RoadLayoutBuilder::build(roads, roads.junctionCornerRadius());
-            auto next   = LaneNetworkBuilder::build(layout, connectionSettings, traffic);
-            demand.networkChanged(lanes, next, vehicles, roads.pendingSplits());
-            lanes = std::move(next);
-            roads.clearPendingSplits();
-        }
-    };
+    using ScenarioWorld = SimulationWorld;
 
     inline bool buildScenario(ScenarioPreset preset, ScenarioWorld& w, std::string& error)
     {
@@ -203,10 +187,10 @@ namespace ts
             if (lane.id.index != 0 || !terminal(lane.startNodeId) || lane.length < 20.0f)
                 continue;
             w.demand.addSpawner(lane.id, 6.0f / lane.length);
-            auto& sp    = w.demand.spawners().back();
-            sp.interval = 8.0f;
-            sp.speedKmh = 45.0f;
-            sp.elapsed  = sp.interval - 0.7f * static_cast<float>(w.demand.spawners().size());
+            auto& sp          = w.demand.spawners().back();
+            sp.interval       = 8.0f;
+            sp.speedKmh       = 45.0f;
+            sp.initialElapsed = sp.elapsed = sp.interval - 0.7f * static_cast<float>(w.demand.spawners().size());
             if (preset == ScenarioPreset::IDM || preset == ScenarioPreset::MOBIL)
             {
                 if (!exitIds.contains(terminals.back()))
@@ -218,14 +202,14 @@ namespace ts
                 sp.destination         = destination;
                 sp.interval            = 12.0f;
                 sp.speedKmh            = 20.0f;
-                sp.elapsed             = 12.0f;
-                sp.vehicleType         = VehicleType::Van;
+                sp.initialElapsed = sp.elapsed = 12.0f;
+                sp.vehicleType                 = VehicleType::Van;
                 w.demand.addSpawner(lane.id, 6.0f / lane.length);
-                auto& fast       = w.demand.spawners().back();
-                fast.destination = destination;
-                fast.interval    = 12.0f;
-                fast.speedKmh    = 65.0f;
-                fast.elapsed     = 8.0f;
+                auto& fast          = w.demand.spawners().back();
+                fast.destination    = destination;
+                fast.interval       = 12.0f;
+                fast.speedKmh       = 65.0f;
+                fast.initialElapsed = fast.elapsed = 8.0f;
             }
             else if (preset == ScenarioPreset::Merge)
             {

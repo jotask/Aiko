@@ -12,6 +12,7 @@
 #include "road/road_network.h"
 #include "road/road_renderer.h"
 #include "simulation/simulation_clock.h"
+#include "simulation/simulation_world.h"
 #include "traffic/traffic_manager.h"
 #include "vehicle/vehicle_renderer.h"
 
@@ -39,7 +40,6 @@ namespace ts
         TrafficEditorWorkspace m_workspace;
         ScenarioPreset m_activePreset = ScenarioPreset::Empty;
         std::string m_loadedScenario;
-        TrafficStatistics m_statistics;
 
         bool m_networksInitialized           = false;
         std::uint64_t m_builtRoadRevision    = 0;
@@ -63,11 +63,9 @@ namespace ts
         DynamicPrimitiveMesh m_vehicleMesh;
         DynamicPrimitiveMesh m_endpointMesh;
 
-        RoadNetwork m_network;
+        SimulationWorld m_world;
         RoadLayout m_layout;
-        LaneNetwork m_laneNetwork;
-        VehicleSystem m_vehicles;
-        TrafficDemandSystem m_demand;
+
         TrafficEndpointEditor m_endpointEditor;
         SimulationClock m_simulationClock;
         bool m_simulationPaused = false;
@@ -75,7 +73,7 @@ namespace ts
         std::chrono::steady_clock::time_point m_lastSimulationUpdate{};
         RouteInspector m_routeInspector;
         RoadEditor m_editor;
-        TrafficManager m_trafficManager;
+
         LaneConnectionEditor m_laneConnectionEditor;
     };
 

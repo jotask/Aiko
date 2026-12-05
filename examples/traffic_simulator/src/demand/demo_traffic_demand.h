@@ -64,7 +64,7 @@ namespace ts
             spawner.driverStyle = index % 4 == 0 ? DriverStyle::Assertive : index % 4 == 3 ? DriverStyle::Cautious : DriverStyle::Normal;
             // Stagger initial departures; subsequent timing uses the normal
             // demand system. Destination 0 means any reachable receiver.
-            spawner.elapsed = spawner.interval - 0.25f * static_cast<float>(1 + index % 4);
+            spawner.initialElapsed = spawner.elapsed = spawner.interval - 0.25f * static_cast<float>(1 + index % 4);
         }
     }
 }

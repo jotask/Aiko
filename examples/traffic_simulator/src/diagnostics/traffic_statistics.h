@@ -13,7 +13,8 @@ namespace ts
         double seconds     = 0;
         std::size_t active = 0, stopped = 0, insideStopped = 0, conflicts = 0, blocked = 0, stopHeld = 0, signalHeld = 0, precedence = 0;
         std::uint64_t spawned = 0, arrived = 0, cancelled = 0, laneChanges = 0;
-        float meanKmh              = 0;
+        float meanKmh = 0;
+        JourneyCounts journeys{};
         double delayVehicleSeconds = 0; // cumulative time stopped, not free-flow travel delay
     };
     class TrafficStatistics
@@ -53,6 +54,7 @@ namespace ts
             }
             if (s.active)
                 s.meanKmh /= static_cast<float>(s.active);
+            s.journeys   = demand.journeys().counts();
             s.spawned    = demand.totalSpawned();
             s.arrived    = demand.totalArrived();
             s.conflicts  = vehicles.junctionWaitingCount();
@@ -68,9 +70,9 @@ namespace ts
         bool exportCsv(const char* path) const
         {
             std::ofstream out(path);
-            out << "seconds,active,stopped,inside_stopped,mean_kmh,spawned,arrived,cancelled,lane_changes,conflicts,blocked,stop_held,signal_held,precedence,stopped_vehicle_seconds\n";
+            out << "seconds,active,stopped,inside_stopped,mean_kmh,spawned,arrived,cancelled,lane_changes,conflicts,blocked,stop_held,signal_held,precedence,stopped_vehicle_seconds,requested,pending,journey_active,journey_arrived,journey_cancelled,rejected,mean_queue_s,mean_travel_s\n";
             for (const auto& s: m_history)
-                out << s.seconds << ',' << s.active << ',' << s.stopped << ',' << s.insideStopped << ',' << s.meanKmh << ',' << s.spawned << ',' << s.arrived << ',' << s.cancelled << ',' << s.laneChanges << ',' << s.conflicts << ',' << s.blocked << ',' << s.stopHeld << ',' << s.signalHeld << ',' << s.precedence << ',' << s.delayVehicleSeconds << '\n';
+                out << s.seconds << ',' << s.active << ',' << s.stopped << ',' << s.insideStopped << ',' << s.meanKmh << ',' << s.spawned << ',' << s.arrived << ',' << s.cancelled << ',' << s.laneChanges << ',' << s.conflicts << ',' << s.blocked << ',' << s.stopHeld << ',' << s.signalHeld << ',' << s.precedence << ',' << s.delayVehicleSeconds << ',' << s.journeys.requested << ',' << s.journeys.pending << ',' << s.journeys.active << ',' << s.journeys.arrived << ',' << s.journeys.cancelled << ',' << s.journeys.rejected << ',' << s.journeys.meanQueue() << ',' << s.journeys.meanTravel() << '\n';
             out.close();
             return bool(out);
         }

@@ -261,7 +261,7 @@ namespace ts
                         }
                         if (ImGui::BeginTabItem("Audit", nullptr, tabFlags(Tab::Audit)))
                         {
-                            sandbox.renderAuditPanel(statistics);
+                            sandbox.renderAuditPanel(statistics, demand);
                             ImGui::EndTabItem();
                         }
                         if (ImGui::BeginTabItem("Scenario", nullptr, tabFlags(Tab::Scenario)))
