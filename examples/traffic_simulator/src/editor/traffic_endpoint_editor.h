@@ -264,6 +264,7 @@ namespace ts
                     ImGui::TreePop();
                 }
             }
+            ImGui::Text("Free road continuations: %zu",vehicles.freeContinuationCount());
             bool predictive = vehicles.predictiveApproachEnabled();
             if (ImGui::Checkbox("Predictive junction approaches", &predictive))
                 vehicles.setPredictiveApproachEnabled(predictive);

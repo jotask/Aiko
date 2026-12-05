@@ -9,7 +9,8 @@ namespace ts
 {
     // Brake in advance of a lower speed limit or curvature constraint.
     // Distances are measured along the remaining route, not in world space.
-    inline float targetDrivingSpeed(const Vehicle& v, const LaneNetwork& network)
+    template<class FreeContinuation>
+    inline float targetDrivingSpeed(const Vehicle& v, const LaneNetwork& network, FreeContinuation&& freeContinuation)
     {
         float target         = v.desiredSpeed;
         const float braking  = v.driver.comfortableBraking;
@@ -69,12 +70,18 @@ namespace ts
                 const auto* to   = network.getLane(link->id.to);
                 if (!from || !to)
                     break;
-                const float turnLimit = link->turnType == LaneTurnType::Straight ? 50.0f / 3.6f : 20.0f / 3.6f;
+                const float turnLimit = freeContinuation(link->nodeId) ? std::min(from->speedLimit,to->speedLimit) :
+                    link->turnType == LaneTurnType::Straight ? 50.0f / 3.6f : 20.0f / 3.6f;
                 scan(link->samples, link->length, std::min({from->speedLimit, to->speedLimit, turnLimit}));
                 ++index;
                 part = VehiclePathPart::Lane;
             }
         }
         return std::max(0.1f, target);
+    }
+
+    inline float targetDrivingSpeed(const Vehicle& v, const LaneNetwork& network)
+    {
+        return targetDrivingSpeed(v,network,[](NodeId){return false;});
     }
 }
