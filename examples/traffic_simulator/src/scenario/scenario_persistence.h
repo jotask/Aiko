@@ -48,6 +48,9 @@ namespace ts
                     error = "Repair invalid movement signal programs before saving";
                     return false;
                 }
+            for(const auto& [id,b]:demand.city().buildings())
+                if(!demand.city().validDefinition(b)||!demand.city().fits(b,lanes))
+                {error="Relocate overlapping or disconnected buildings before saving";return false;}
             auto temp = file;
             temp += ".tmp";
             // Avoid truncating an existing file or another writer's temporary file.
@@ -64,7 +67,7 @@ namespace ts
                 return false;
             }
             out << std::setprecision(std::numeric_limits<double>::max_digits10);
-            out << "AIKO_TRAFFIC_SCENARIO 5\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
+            out << "AIKO_TRAFFIC_SCENARIO 6\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
             out << "NODES " << roads.nodes().size() << '\n';
             for (const auto& n: roads.nodes())
                 out << n.id << ' ' << n.position.x << ' ' << n.position.y << '\n';
@@ -167,6 +170,19 @@ namespace ts
                 (void) ring;
                 out << anchor << '\n';
             }
+            out << "CITY_RESOURCES " << demand.city().resources().size() << '\n';
+            for(const auto& name:demand.city().resources())out << std::quoted(name) << '\n';
+            out << "CITY_BUILDINGS " << demand.city().buildings().size() << '\n';
+            for(const auto& [id,b]:demand.city().buildings())
+            {
+                writeLane(b.access.lane);
+                out << b.access.fraction << ' ' << static_cast<int>(b.kind) << ' ' << std::quoted(b.name) << ' ' << b.operational << ' '
+                    << b.requireStaff << ' ' << b.width << ' ' << b.depth << ' ' << b.setback << ' ' << b.population << ' ' << b.jobs << ' '
+                    << b.workSeconds << ' ' << b.commuteInterval << ' ' << b.truckCapacity << ' ' << b.resources.size() << '\n';
+                for(const auto& stock:b.resources)
+                    out << stock.resource << ' ' << stock.capacity << ' ' << stock.initial << ' ' << stock.target << ' ' << stock.offerFloor << ' '
+                        << stock.producePerHour << ' ' << stock.consumePerHour << ' ' << stock.offer << ' ' << stock.demand << '\n';
+            }
             out << "END\n";
             out.close();
             if (!out)
@@ -199,7 +215,7 @@ namespace ts
             int version        = 0;
             std::size_t n      = 0;
             const auto section = [&](const char* name, std::size_t maximum) { return bool(in >> tag >> n) && tag == name && n <= maximum; };
-            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2 && version != 3 && version != 4 && version != 5))
+            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2 && version != 3 && version != 4 && version != 5 && version != 6))
                 return fail("Unsupported or unreadable scenario");
             float radius = 0;
             bool mobil = false, predict = false, row = false, gap = false;
@@ -471,6 +487,27 @@ namespace ts
                     NodeId anchor;
                     if (!(in >> anchor) || !nodes.contains(anchor) || !registered.insert(anchor).second || !w.vehicles.registerRoundabout(nodes.at(anchor), w.lanes))
                         return fail("Invalid registered roundabout");
+                }
+            }
+            if(version>=6)
+            {
+                if(!section("CITY_RESOURCES",CitySystem::MaxResources)||n==0)return fail("Invalid city resource section");
+                std::vector<std::string> names;
+                for(std::size_t i=0;i<n;++i){std::string name;if(!(in>>std::quoted(name)))return fail("Invalid resource name");names.push_back(std::move(name));}
+                if(!w.demand.city().setResourceDefinitions(std::move(names)))return fail("Duplicate or invalid resource definitions");
+                if(!section("CITY_BUILDINGS",CitySystem::MaxBuildings))return fail("Invalid city building section");
+                for(std::size_t i=0;i<n;++i)
+                {
+                    Building b;int kind;std::size_t slots;
+                    if(!readLane(b.access.lane)||!(in>>b.access.fraction>>kind>>std::quoted(b.name)>>b.operational>>b.requireStaff>>b.width>>b.depth>>b.setback>>b.population>>b.jobs>>b.workSeconds>>b.commuteInterval>>b.truckCapacity>>slots)||kind<0||kind>6||slots>w.demand.city().resources().size())return fail("Invalid building definition");
+                    b.kind=static_cast<BuildingKind>(kind);
+                    for(std::size_t j=0;j<slots;++j)
+                    {
+                        ResourceStock stock;
+                        if(!(in>>stock.resource>>stock.capacity>>stock.initial>>stock.target>>stock.offerFloor>>stock.producePerHour>>stock.consumePerHour>>stock.offer>>stock.demand))return fail("Invalid stock definition");
+                        b.resources.push_back(stock);
+                    }
+                    if(!w.demand.addBuilding(std::move(b),w.lanes))return fail("Invalid or overlapping building");
                 }
             }
             if (!(in >> tag) || tag != "END" || (in >> tag))

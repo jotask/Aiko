@@ -221,8 +221,8 @@ namespace ts
         {
             m_endpointMesh.render(renderer(),[&]()
             {
-                if (m_workspace.showWorldOverlays() || settings.mode==RoadEditorMode::PlaceSpawner || settings.mode==RoadEditorMode::PlaceReceiver)
-                    m_endpointEditor.render(renderer(),m_world.lanes,m_world.demand,settings.mode,m_world.vehicles);
+                if (m_workspace.showWorldOverlays() || settings.mode==RoadEditorMode::PlaceSpawner || settings.mode==RoadEditorMode::PlaceReceiver || settings.mode==RoadEditorMode::PlaceBuilding) m_endpointEditor.render(renderer(),m_world.lanes,m_world.demand,settings.mode,m_world.vehicles);
+                m_endpointEditor.renderCity(renderer(),m_world.lanes,m_world.demand);
                 m_sandbox.render(renderer(),m_world.roads,m_layout,m_world.lanes,m_world.vehicles);
             });
             

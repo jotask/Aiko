@@ -1,6 +1,7 @@
 #pragma once
 
 #include "journey_ledger.h"
+#include "city/city_system.h"
 #include "navigation/congestion_router.h"
 #include "vehicle/vehicle_system.h"
 #include "vehicle_receiver.h"
@@ -32,6 +33,20 @@ namespace ts
         {
             return m_receivers;
         }
+        CitySystem& city(){return m_city;}
+        const CitySystem& city() const{return m_city;}
+        BuildingId addBuilding(BuildingKind kind,LaneId lane,float fraction,const LaneNetwork& network)
+        {
+            auto b=CitySystem::defaults(kind,{m_nextId,lane,fraction,true});
+            std::erase_if(b.resources,[&](const auto& s){return s.resource>m_city.resources().size();});
+            return addBuilding(std::move(b),network);
+        }
+        BuildingId addBuilding(Building b,const LaneNetwork& network)
+        {
+            b.access.id=m_nextId;
+            if(!m_city.add(std::move(b),network))return 0;
+            return m_nextId++;
+        }
         void addSpawner(LaneId lane, float fraction)
         {
             m_spawners.push_back({.endpoint = {m_nextId++, lane, std::clamp(fraction, 0.0f, 1.0f), true}});
@@ -46,6 +61,7 @@ namespace ts
                 remapEndpointAfterSplit(s.endpoint, previous, network, splits);
             for (auto& r: m_receivers)
                 remapEndpointAfterSplit(r.endpoint, previous, network, splits);
+            m_city.remapAccess([&](auto& access){remapEndpointAfterSplit(access,previous,network,splits);});
             m_graph.rebuild(network);
             m_router.clear();
             m_rerouteElapsed = 0;
@@ -53,15 +69,16 @@ namespace ts
                                     [&](TrafficEndpointId id) -> const TrafficEndpoint*
                                     {
                                         for (const auto& r: m_receivers)
-                                            if (r.endpoint.id == id)
-                                                return &r.endpoint;
+                                            if (r.endpoint.id == id) return &r.endpoint;
+                                        if(const auto* b=m_city.find(id))return &b->access;
                                         return nullptr;
                                     });
         }
         void restartScenarioTraffic()
         {
             m_totalSpawned = m_totalArrived = 0;
-            m_journeys                      = JourneyLedger{};
+            m_journeys = JourneyLedger{};
+            m_city.restart();
             m_time                          = 0;
             m_runSeed                       = m_seed;
             m_router.clear();
@@ -161,13 +178,19 @@ namespace ts
                     const auto* r = m_journeys.get(id);
                     if (!r || r->state != JourneyState::Pending)
                         continue;
-                    const auto& q     = r->request;
-                    auto* site        = receiver(source);
+                    const auto& q = r->request;
+                    if(buildingJourney(q.origin))
+                    {
+                        if(!m_city.ownsJourney(id)||!m_city.find(q.source)||!m_city.find(q.destination))m_journeys.cancel(id,m_time,JourneyBlock::Removed);
+                        continue;
+                    }
+                    auto* site = receiver(source);
                     const bool exists = q.origin == JourneyOrigin::Spawner ? spawner(source) != nullptr : site && site->facility.configured() && site->facility.emitDepartures && std::any_of(site->facility.parked.begin(), site->facility.parked.end(), [&](const auto& p) { return p.pendingJourney == id; });
                     if (!exists || (q.destination && !receiver(q.destination)))
                         m_journeys.cancel(id, m_time, JourneyBlock::Removed);
                 }
             m_journeys.compact();
+            m_city.update(dt,m_time,m_journeys,network,m_graph);
             // Exogenous arrivals are generated BEFORE capacity/admission checks.
             // The keyed draw has no shared mutable RNG state.
             for (std::size_t stream = 0; stream < m_spawners.size(); ++stream)
@@ -253,7 +276,11 @@ namespace ts
                 const auto source      = q.source;
                 auto* s                = spawner(source);
                 auto* site             = receiver(source);
-                TrafficEndpoint origin = q.origin == JourneyOrigin::Spawner ? s->endpoint : site->endpoint;
+                const bool cityTrip=buildingJourney(q.origin);
+                const auto* building=cityTrip?m_city.find(source):nullptr;
+                if(cityTrip&&!building){m_journeys.cancel(id,m_time,JourneyBlock::Removed);continue;}
+                TrafficEndpoint origin = cityTrip?building->access:q.origin == JourneyOrigin::Spawner ? s->endpoint : site->endpoint;
+                if(cityTrip && q.reverseOrigin)origin=CitySystem::reverseAccess(origin,network);
                 if (!origin.enabled)
                 {
                     m_journeys.block(r->id, JourneyBlock::SourceDisabled);
@@ -283,26 +310,29 @@ namespace ts
                     if (q.reverseOrigin)
                         origin = reverse;
                 }
-                auto* dest = receiver(q.destination);
-                if (!dest)
+                const TrafficEndpoint* destination=nullptr;
+                if(cityTrip)
                 {
-                    m_journeys.block(r->id, JourneyBlock::NoDestination);
-                    continue;
+                    const auto* dest=m_city.find(q.destination);
+                    if(!dest){m_journeys.cancel(id,m_time,JourneyBlock::Removed);continue;}
+                    destination=&dest->access;
+                    // A previously booked departure may need a different road
+                    // direction after a split/relocation. Never change its destination.
+                    if(!findTrafficRoute(m_graph,network,origin,*destination))
+                    {
+                        const auto reverse=CitySystem::routeAccess(*building,*dest,network,m_graph);
+                        if(!reverse){m_journeys.block(id,JourneyBlock::NoRoute);continue;}
+                        q.reverseOrigin=*reverse;origin=*reverse?CitySystem::reverseAccess(building->access,network):building->access;
+                    }
                 }
-                if (!dest->endpoint.enabled)
+                else
                 {
-                    m_journeys.block(r->id, JourneyBlock::DestinationDisabled);
-                    continue;
-                }
-                if (!dest->facility.accepts(q.type) || (q.origin == JourneyOrigin::Facility && dest->facility.configured()))
-                {
-                    m_journeys.block(r->id, JourneyBlock::InvalidConfig);
-                    continue;
-                }
-                if (!dest->facility.available(inbound[q.destination]))
-                {
-                    m_journeys.block(r->id, JourneyBlock::FacilityFull);
-                    continue;
+                    auto* dest=receiver(q.destination);
+                    if(!dest){m_journeys.block(r->id,JourneyBlock::NoDestination);continue;}
+                    if(!dest->endpoint.enabled){m_journeys.block(r->id,JourneyBlock::DestinationDisabled);continue;}
+                    if(!dest->facility.accepts(q.type)||(q.origin==JourneyOrigin::Facility&&dest->facility.configured())){m_journeys.block(r->id,JourneyBlock::InvalidConfig);continue;}
+                    if(!dest->facility.available(inbound[q.destination])){m_journeys.block(r->id,JourneyBlock::FacilityFull);continue;}
+                    destination=&dest->endpoint;
                 }
                 if (vehicles.vehicles().size() >= VehicleSystem::MaxVehicles)
                 {
@@ -321,7 +351,7 @@ namespace ts
                     m_journeys.block(r->id, JourneyBlock::EntryFull);
                     continue;
                 }
-                auto trip = m_congestionRouting ? m_router.find(m_graph, network, origin, dest->endpoint) : findTrafficRoute(m_graph, network, origin, dest->endpoint);
+                auto trip = m_congestionRouting ? m_router.find(m_graph, network, origin, *destination) : findTrafficRoute(m_graph, network, origin, *destination);
                 if (!trip)
                 {
                     m_journeys.block(r->id, JourneyBlock::NoRoute);
@@ -343,9 +373,8 @@ namespace ts
                 m_journeys.admit(r->id, vehicles.vehicles().back().id, m_time, metres);
                 ++m_totalSpawned;
                 ++inbound[q.destination];
-                if (q.origin == JourneyOrigin::Spawner)
-                    ++s->spawned;
-                else
+                if(cityTrip)m_city.admitted(id);
+                else if (q.origin == JourneyOrigin::Spawner) ++s->spawned; else
                 {
                     auto& f = site->facility;
                     auto p  = std::find_if(f.parked.begin(), f.parked.end(), [&](const auto& visit) { return visit.pendingJourney == r->id; });
@@ -369,6 +398,7 @@ namespace ts
         bool m_congestionRouting = true, m_liveRerouting = false;
         float m_rerouteElapsed = 0, m_departureElapsed = 0;
         JourneyLedger m_journeys;
+        CitySystem m_city;
         double m_time        = 0;
         std::uint64_t m_seed = 42, m_runSeed = 42;
         VehicleSpawner* spawner(TrafficEndpointId id)

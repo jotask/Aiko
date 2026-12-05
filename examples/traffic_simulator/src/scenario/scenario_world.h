@@ -30,9 +30,8 @@ namespace ts
         Roundabout,
         City,
         CityServices,
-        MultilaneRoundabout
-    };
-    inline constexpr const char* ScenarioNames[] = {"Empty sandbox", "IDM following", "MOBIL overtaking", "Uncontrolled intersection", "Priority and yield", "All-way STOP", "Traffic lights", "Merge laboratory", "Roundabout laboratory", "City stress test", "City services laboratory", "Multilane roundabout laboratory"};
+        MultilaneRoundabout, CityEconomy };
+    inline constexpr const char* ScenarioNames[] = {"Empty sandbox", "IDM following", "MOBIL overtaking", "Uncontrolled intersection", "Priority and yield", "All-way STOP", "Traffic lights", "Merge laboratory", "Roundabout laboratory", "City stress test", "City services laboratory", "Multilane roundabout laboratory", "City economy laboratory"};
 
     // A staged world: failed preset generation or loading cannot destroy the live world.
     using ScenarioWorld = SimulationWorld;
@@ -47,6 +46,31 @@ namespace ts
         {
             w.rebuild();
             return true;
+        }
+        if(preset==ScenarioPreset::CityEconomy)
+        {
+            // Directed city block: every building has a legal outbound and
+            // return path without requiring an artificial U-turn.
+            const std::array<NodeId,4> nodes{w.roads.addNode({-90,-90}),w.roads.addNode({90,-90}),w.roads.addNode({90,90}),w.roads.addNode({-90,90})};
+            RoadProfile p{};p.forwardLaneCount=1;p.backwardLaneCount=0;p.speedLimitKmh=40;
+            std::array<SegmentId,4> roads{};
+            for(std::size_t i=0;i<roads.size();++i)
+            {
+                roads[i]=w.roads.addSegment(nodes[i],nodes[(i+1)%nodes.size()],p);
+                if(roads[i]==InvalidSegmentId){error="City road geometry rejected";return false;}
+            }
+            w.rebuild();
+            struct Site{BuildingKind kind;unsigned road;float fraction;};
+            const Site sites[]={{BuildingKind::Extractor,0,.2f},{BuildingKind::Factory,0,.65f},{BuildingKind::Warehouse,1,.4f},{BuildingKind::Commercial,2,.2f},{BuildingKind::Residential,2,.65f},{BuildingKind::Office,3,.4f}};
+            for(const auto& site:sites)
+                if(!w.demand.addBuilding(site.kind,{roads[site.road],LaneDirection::Forward,0},site.fraction,w.lanes))
+                {error="City building placement rejected";return false;}
+            LaneGraph graph;graph.rebuild(w.lanes);
+            for(const auto& [id,a]:w.demand.city().buildings())
+                for(const auto& [other,b]:w.demand.city().buildings())
+                    if(id!=other&&!CitySystem::routeAccess(a,b,w.lanes,graph))
+                    {error="City building access route unavailable";return false;}
+            w.restartTraffic();return true;
         }
         if (preset == ScenarioPreset::City || preset == ScenarioPreset::CityServices)
         {

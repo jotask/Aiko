@@ -193,6 +193,8 @@ namespace ts
                     ImGui::SeparatorText("DEMAND");
                     toolButton("Place source", roads, sandbox, RoadEditorMode::PlaceSpawner);
                     toolButton("Place destination", roads, sandbox, RoadEditorMode::PlaceReceiver);
+                    ImGui::SeparatorText("CITY");
+                    toolButton("Place building", roads, sandbox, RoadEditorMode::PlaceBuilding);
                     ImGui::SeparatorText("ANALYSIS");
                     toolButton("Inspect vehicle", roads, sandbox, RoadEditorMode::SandboxTools, SandboxTool::InspectVehicle);
                     if (ImGui::Button("Route inspector", ImVec2(-1, 0)))
@@ -230,6 +232,11 @@ namespace ts
                         if (ImGui::BeginTabItem("Demand", nullptr, tabFlags(Tab::Demand)))
                         {
                             endpoints.renderDemandPanel(demand, vehicles, lanes);
+                            ImGui::EndTabItem();
+                        }
+                        if(ImGui::BeginTabItem("City"))
+                        {
+                            endpoints.renderCityPanel(demand,lanes);
                             ImGui::EndTabItem();
                         }
                         if (ImGui::BeginTabItem("Settings", nullptr, tabFlags(Tab::Settings)))
@@ -372,8 +379,10 @@ namespace ts
                     }
                     connections.renderPanel(lanes, traffic);
                     break;
-                case RoadEditorMode::PlaceSpawner:
-                case RoadEditorMode::PlaceReceiver:
+                case RoadEditorMode::PlaceBuilding:
+                    endpoints.renderCityPanel(demand,lanes);
+                    break;
+                case RoadEditorMode::PlaceSpawner: case RoadEditorMode::PlaceReceiver:
                     ImGui::SeparatorText("Demand placement");
                     endpoints.renderDemandPanel(demand, vehicles, lanes);
                     break;
@@ -381,7 +390,7 @@ namespace ts
                     if (sandbox.tool() == SandboxTool::InspectVehicle)
                     {
                         ImGui::SeparatorText("Vehicle inspector");
-                        sandbox.renderVehiclePanel(vehicles, lanes);
+                        sandbox.renderVehiclePanel(vehicles, lanes, demand);
                     }
                     else
                     {

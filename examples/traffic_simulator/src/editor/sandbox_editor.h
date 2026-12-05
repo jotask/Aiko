@@ -339,6 +339,10 @@ namespace ts
             if (ImGui::Button("Export journey CSV"))
                 status = demand.journeys().exportCsv(m_journeyCsv) ? "Journey CSV exported" : "Journey CSV write failed";
             ImGui::SeparatorText("Audit (one-second samples)");
+            const auto& city=demand.city();
+            ImGui::Text("City: %zu buildings | %zu freight jobs",city.buildings().size(),city.cargoJobs().size());
+            ImGui::Text("Deliveries %llu | Delivered %.1f | Lost %.1f",static_cast<unsigned long long>(city.metrics().deliveries),city.metrics().deliveredUnits,city.metrics().lostUnits);
+            ImGui::Text("Commutes %llu | Returns %llu",static_cast<unsigned long long>(city.metrics().commutes),static_cast<unsigned long long>(city.metrics().returns));
             const auto& s = statistics.latest();
             ImGui::Text("Active: %zu | Stopped: %zu | Inside: %zu", s.active, s.stopped, s.insideStopped);
             ImGui::Text("Mean speed: %.1f km/h", s.meanKmh);
@@ -361,7 +365,7 @@ namespace ts
             if (ImGui::Button("Export audit CSV"))
                 status = statistics.exportCsv(m_csv) ? "Audit CSV exported" : "Audit CSV write failed";
         }
-        void renderVehiclePanel(const VehicleSystem& vehicles, const LaneNetwork& network)
+        void renderVehiclePanel(const VehicleSystem& vehicles, const LaneNetwork& network,const TrafficDemandSystem& demand)
         {
             const Vehicle* selected = nullptr;
             for (const auto& v: vehicles.vehicles())
@@ -382,6 +386,17 @@ namespace ts
                 ImGui::Text("Acceleration %.2f m/s^2", v.acceleration);
                 ImGui::Text("Route lane %zu / %zu | Distance %.2f m", v.laneIndex + 1, v.trip.route.lanes.size(), v.distance);
                 ImGui::Text("Receiver %llu", static_cast<unsigned long long>(v.receiver));
+                if(const auto* journey=demand.journeys().activeVehicle(v.id))
+                {
+                    const auto& q=journey->request;
+                    ImGui::Text("Journey: %s #%llu",journeyOriginName(q.origin),static_cast<unsigned long long>(journey->id));
+                    if(buildingJourney(q.origin))
+                    {
+                        const auto* a=demand.city().find(q.source);const auto* b=demand.city().find(q.destination);
+                        ImGui::TextWrapped("%s -> %s",a?a->name.c_str():"Missing",b?b->name.c_str():"Missing");
+                        if(q.origin==JourneyOrigin::Cargo)ImGui::Text("Cargo: %.1f %s",q.cargoUnits,demand.city().resourceName(q.resourceId));
+                    }
+                }
                 ImGui::Text("Path: %s | Lane change: %s", v.part == VehiclePathPart::Connection ? "Connection" : "Lane", v.laneChange ? "Active" : "None");
                 if (const auto* d = vehicles.diagnostics(v.id))
                 {

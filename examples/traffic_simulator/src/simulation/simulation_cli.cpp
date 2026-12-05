@@ -26,7 +26,7 @@ namespace
     bool invariant(const SimulationWorld& w)
     {
         const auto& c=w.demand.journeys().counts();
-        if(!c.balanced()||c.active!=w.vehicles.vehicles().size()||c.arrived!=w.demand.totalArrived())return false;
+        if(!c.balanced()||!w.demand.city().balanced()||c.active!=w.vehicles.vehicles().size()||c.arrived!=w.demand.totalArrived())return false;
         for(const auto& v:w.vehicles.vehicles())
         {
             if(!std::isfinite(v.speed)||v.speed<0||!std::isfinite(v.distance)||!VehicleSystem::pose(v,w.lanes))return false;
@@ -149,6 +149,50 @@ namespace
         pass &= expect(run(ringA,4800,true)&&run(ringB,4800,true)&&sameExternalDemand(ringA.demand.journeys(),ringB.demand.journeys()),"paired policies receive identical external demand");
         pass &= expect(ringA.demand.totalArrived()>0&&ringB.demand.totalArrived()>0&&ringA.statistics.latest().ringInnerVehicleSeconds<.001,"outside-only policy serves traffic without inner lane use");
         pass &= expect(ringB.statistics.latest().ringInnerVehicleSeconds>0,"exit-aware policy uses inner lane");
+        SimulationWorld city;
+        if(!buildScenario(ScenarioPreset::CityEconomy,city,error)){std::cerr<<error<<'\n';return false;}
+        pass &= expect(city.demand.city().buildings().size()==6&&city.demand.spawners().empty(),"independent city buildings generate demand");
+        pass &= expect(run(city,12000,true),"city economy journey and inventory invariants");
+        const auto cityMetrics=city.demand.city().metrics();
+        pass &= expect(cityMetrics.deliveries>0&&cityMetrics.deliveredUnits>0&&cityMetrics.lostUnits==0,"freight unloads on actual arrival");
+        pass &= expect(cityMetrics.commutes>0&&cityMetrics.returns>0,"workers commute and return home");
+        const auto cityCounts=city.demand.journeys().counts();
+        city.restartTraffic();
+        pass &= expect(run(city,12000,true)&&city.demand.journeys().counts().requested==cityCounts.requested&&city.demand.city().metrics().deliveredUnits==cityMetrics.deliveredUnits&&city.demand.city().metrics().returns==cityMetrics.returns,"city restart reproduces inventory and demand");
+        // A booked but not admitted shipment must not change physical stock.
+        SimulationWorld cargo;if(!buildScenario(ScenarioPreset::CityEconomy,cargo,error))return false;
+        for(const auto& [id,b]:cargo.demand.city().buildings())
+        {
+            auto draft=b;draft.population=0;draft.jobs=0;
+            for(auto& stock:draft.resources){stock.producePerHour=0;stock.consumePerHour=0;}
+            cargo.demand.city().configure(draft,cargo.lanes);
+        }
+        const auto totalStock=[&](){double sum=0;for(const auto& [id,b]:cargo.demand.city().buildings())for(const auto& stock:b.resources)sum+=stock.stock;return sum;};
+        const double initial=totalStock();bool conserved=true;
+        for(unsigned i=0;i<2400;++i)
+        {
+            cargo.step();const auto& economy=cargo.demand.city();
+            if(std::abs(totalStock()+economy.inTransitUnits()+economy.metrics().lostUnits-initial)>1e-6||!invariant(cargo)){conserved=false;break;}
+            if(i==400)cargo.vehicles.clear(); // cancel loaded freight and reconcile
+        }
+        pass &= expect(conserved&&cargo.demand.city().metrics().failedDeliveries>0,"cargo conservation including cancelled truck journeys");
+        SimulationWorld staff;if(!buildScenario(ScenarioPreset::CityEconomy,staff,error))return false;
+        auto& economy=staff.demand.city();
+        const auto producer=economy.buildings().begin()->first;
+        for(const auto& [id,b]:economy.buildings())
+        {
+            auto draft=b;draft.population=0;draft.requireStaff=true;
+            for(auto& stock:draft.resources){stock.offer=false;stock.demand=false;}
+            economy.configure(draft,staff.lanes);
+        }
+        const double startStock=economy.find(producer)->resources.front().stock;
+        run(staff,100,true);
+        const bool held=economy.find(producer)->resources.front().stock==startStock;
+        auto draft=*economy.find(producer);draft.requireStaff=false;
+        const bool configured=economy.configure(draft,staff.lanes);
+        run(staff,100,true);
+        pass &= expect(held&&configured&&economy.find(producer)->resources.front().stock>startStock,"optional staff-dependent production");
+        pass &= expect(economy.addResource("Furniture")&&!economy.addResource("Furniture")&&staff.demand.addBuilding(BuildingKind::Office,draft.access.lane,draft.access.fraction,staff.lanes)==0,"custom resource catalogue and overlapping footprint rejection");
         return pass;
     }
 }
@@ -207,6 +251,8 @@ int ts::runSimulationCli(int argc, char** argv)
     }
     if(!run(world,seconds*20,check))return 1;
     const auto& c=world.demand.journeys().counts();
+    const auto& city=world.demand.city().metrics();
+    if(!world.demand.city().buildings().empty())std::cout<<"city_deliveries="<<city.deliveries<<" delivered_units="<<city.deliveredUnits<<" lost_units="<<city.lostUnits<<" commutes="<<city.commutes<<" returns="<<city.returns<<'\n';
     std::cout<<"ticks="<<world.ticks<<" seed="<<world.demand.seed()<<" requested="<<c.requested<<" pending="<<c.pending<<" active="<<c.active<<" arrived="<<c.arrived<<" cancelled="<<c.cancelled<<" rejected="<<c.rejected<<" mean_queue_s="<<c.meanQueue()<<" mean_travel_s="<<c.meanTravel()<<'\n';
     if(!world.statistics.exportCsv(audit.c_str())||!world.demand.journeys().exportCsv(journeys.c_str())){std::cerr<<"CSV export failed\n";return 1;}
     return c.balanced()?0:1;

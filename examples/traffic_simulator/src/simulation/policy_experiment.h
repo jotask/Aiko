@@ -39,12 +39,12 @@ namespace ts
         if (prefix.empty() || a.ticks != b.ticks || a.demand.seed() != b.demand.seed() || !sameExternalDemand(a.demand.journeys(), b.demand.journeys()))
             return false;
         std::ofstream out(prefix + "_comparison.csv");
-        out << "policy,seed,ticks,requested,pending,active,arrived,cancelled,rejected,mean_queue_s,mean_travel_s,outer_vehicle_s,inner_vehicle_s\n";
+        out << "policy,seed,ticks,requested,pending,active,arrived,cancelled,rejected,mean_queue_s,mean_travel_s,outer_vehicle_s,inner_vehicle_s,city_deliveries,city_delivered_units,city_lost_units,city_commutes,city_returns\n";
         const auto row = [&](const char* name, const SimulationWorld& w)
         {
             const auto& c = w.demand.journeys().counts();
             const auto& s = w.statistics.latest();
-            out << name << ',' << w.demand.seed() << ',' << w.ticks << ',' << c.requested << ',' << c.pending << ',' << c.active << ',' << c.arrived << ',' << c.cancelled << ',' << c.rejected << ',' << c.meanQueue() << ',' << c.meanTravel() << ',' << s.ringOuterVehicleSeconds << ',' << s.ringInnerVehicleSeconds << '\n';
+            out << name << ',' << w.demand.seed() << ',' << w.ticks << ',' << c.requested << ',' << c.pending << ',' << c.active << ',' << c.arrived << ',' << c.cancelled << ',' << c.rejected << ',' << c.meanQueue() << ',' << c.meanTravel() << ',' << s.ringOuterVehicleSeconds << ',' << s.ringInnerVehicleSeconds << ',' << w.demand.city().metrics().deliveries << ',' << w.demand.city().metrics().deliveredUnits << ',' << w.demand.city().metrics().lostUnits << ',' << w.demand.city().metrics().commutes << ',' << w.demand.city().metrics().returns << '\n';
         };
         row("outside_only", a);
         row("exit_aware", b);

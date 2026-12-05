@@ -14,6 +14,7 @@ namespace ts
         PlaceSpawner,
         PlaceReceiver,
         SandboxTools,
+        PlaceBuilding,
     };
 
 }

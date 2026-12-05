@@ -16,9 +16,15 @@ namespace ts
     using JourneyId = std::uint64_t;
     enum class JourneyOrigin
     {
-        Spawner,
-        Facility
+        Spawner, Facility, Cargo, Commute, WorkReturn
     };
+    inline bool buildingJourney(JourneyOrigin origin)
+    {return origin==JourneyOrigin::Cargo||origin==JourneyOrigin::Commute||origin==JourneyOrigin::WorkReturn;}
+    inline const char* journeyOriginName(JourneyOrigin origin)
+    {
+        switch(origin){case JourneyOrigin::Spawner:return "spawner";case JourneyOrigin::Facility:return "facility";case JourneyOrigin::Cargo:return "cargo";case JourneyOrigin::Commute:return "commute";case JourneyOrigin::WorkReturn:return "work_return";}
+        return "unknown";
+    }
     enum class JourneyState
     {
         Pending,
@@ -100,6 +106,8 @@ namespace ts
         double requestedAt           = 0;
         bool reverseOrigin           = false;
         std::uint64_t streamSequence = 0;
+        std::uint32_t resourceId = 0;
+        double cargoUnits = 0;
     };
     struct JourneyRecord
     {
@@ -158,6 +166,10 @@ namespace ts
         const JourneyCounts& counts() const
         {
             return m_counts;
+        }
+        const JourneyRecord* activeVehicle(std::uint64_t vehicle) const
+        {
+            const auto i=m_active.find(vehicle);return i==m_active.end()?nullptr:get(i->second);
         }
         const JourneyRecord* get(JourneyId id) const
         {
@@ -280,9 +292,9 @@ namespace ts
         {
             std::ofstream out(path);
             out << std::setprecision(17);
-            out << "journey_id,source,destination,origin,stream_sequence,vehicle_type,driver_style,desired_mps,state,reason,vehicle_id,requested_s,admitted_s,finished_s,initial_route_m,queue_s,travel_s\n";
+            out << "journey_id,source,destination,origin,stream_sequence,vehicle_type,driver_style,desired_mps,state,reason,vehicle_id,requested_s,admitted_s,finished_s,initial_route_m,queue_s,travel_s,resource_id,cargo_units\n";
             for (const auto& [id, r]: m_records)
-                out << id << ',' << r.request.source << ',' << r.request.destination << ',' << (r.request.origin == JourneyOrigin::Spawner ? "spawner" : "facility") << ',' << r.request.streamSequence << ',' << int(r.request.type) << ',' << int(r.request.style) << ',' << r.request.desiredSpeed << ',' << journeyStateName(r.state) << ',' << journeyBlockName(r.reason) << ',' << r.vehicle << ',' << r.request.requestedAt << ',' << r.admittedAt << ',' << r.finishedAt << ',' << r.initialRouteMetres << ',' << r.queueSeconds() << ',' << r.travelSeconds() << '\n';
+                out << id << ',' << r.request.source << ',' << r.request.destination << ',' << journeyOriginName(r.request.origin) << ',' << r.request.streamSequence << ',' << int(r.request.type) << ',' << int(r.request.style) << ',' << r.request.desiredSpeed << ',' << journeyStateName(r.state) << ',' << journeyBlockName(r.reason) << ',' << r.vehicle << ',' << r.request.requestedAt << ',' << r.admittedAt << ',' << r.finishedAt << ',' << r.initialRouteMetres << ',' << r.queueSeconds() << ',' << r.travelSeconds() << ',' << r.request.resourceId << ',' << r.request.cargoUnits << '\n';
             out.close();
             return bool(out);
         }

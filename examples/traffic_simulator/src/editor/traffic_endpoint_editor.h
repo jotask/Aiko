@@ -1,6 +1,7 @@
 #pragma once
 
 #include "city_settings_editor.h"
+#include "city_editor.h"
 #include "demand/traffic_demand_system.h"
 #include "road_editor.h"
 #include "simulation/simulation_clock.h"
@@ -19,20 +20,29 @@ namespace ts
     class TrafficEndpointEditor
     {
     public:
-        void clearSelection()
-        {
-            m_hover.reset();
-        }
+        void clearSelection() { m_hover.reset(); m_cityEditor.clearSelection(); }
         void update(const aiko::InputContext& input, const aiko::Camera& camera, aiko::ivec2 viewport, RoadEditorMode mode, const LaneNetwork& network, TrafficDemandSystem& demand)
         {
             m_hover.reset();
-            if (mode != RoadEditorMode::PlaceSpawner && mode != RoadEditorMode::PlaceReceiver)
-                return;
+            if (mode != RoadEditorMode::PlaceSpawner && mode != RoadEditorMode::PlaceReceiver && mode != RoadEditorMode::PlaceBuilding) return;
             if (viewport.x <= 0 || viewport.y <= 0 || ImGui::GetIO().WantCaptureMouse || input.isMouseButtonPressed(aiko::MouseButton::MOUSE_BUTTON_MIDDLE) || input.getMouseScrollDelta().y != 0.0f)
                 return;
             const auto mouse = input.getMouseFramebufferPosition();
             if (mouse.x < 0 || mouse.y < 0 || mouse.x >= viewport.x || mouse.y >= viewport.y)
                 return;
+            if(mode==RoadEditorMode::PlaceBuilding && !m_cityEditor.relocating() && input.isMouseButtonJustPressed(aiko::MouseButton::MOUSE_BUTTON_LEFT))
+            {
+                for(const auto& [id,b]:demand.city().buildings())
+                {
+                    const auto p=buildingFootprint(b,network);if(!p)continue;
+                    const auto center=RoadEditor::worldToScreen(p->center,viewport,camera);
+                    const auto x=RoadEditor::worldToScreen(p->center+p->tangent*(b.width*.5f),viewport,camera)-center;
+                    const auto y=RoadEditor::worldToScreen(p->center+p->outward*(b.depth*.5f),viewport,camera)-center;
+                    const auto d=mouse-center;const float xx=x.x*x.x+x.y*x.y,yy=y.x*y.x+y.y*y.y;
+                    if(xx>0&&yy>0&&std::abs(d.x*x.x+d.y*x.y)<=xx&&std::abs(d.x*y.x+d.y*y.y)<=yy)
+                    {m_cityEditor.select(id);return;}
+                }
+            }
             float best = 14.0f * 14.0f;
             for (const auto& lane: network.lanes())
             {
@@ -60,10 +70,8 @@ namespace ts
             }
             if (m_hover && input.isMouseButtonJustPressed(aiko::MouseButton::MOUSE_BUTTON_LEFT))
             {
-                if (mode == RoadEditorMode::PlaceSpawner)
-                    demand.addSpawner(m_hover->lane, m_hover->fraction);
-                else
-                    demand.addReceiver(m_hover->lane, m_hover->fraction);
+                if(mode==RoadEditorMode::PlaceBuilding)m_cityEditor.place(*m_hover,network,demand);
+                else if (mode == RoadEditorMode::PlaceSpawner) demand.addSpawner(m_hover->lane, m_hover->fraction); else demand.addReceiver(m_hover->lane, m_hover->fraction);
             }
         }
 
@@ -126,6 +134,7 @@ namespace ts
                     ctx.drawLine({a.x, a.y, z + .01f}, {tip.x, tip.y, z + .01f}, white);
                 }
             }
+            if(mode==RoadEditorMode::PlaceBuilding&&m_hover)marker(m_cityEditor.outsideAccess(*m_hover,network),true,true);
             if (m_hover && (mode == RoadEditorMode::PlaceSpawner || mode == RoadEditorMode::PlaceReceiver))
                 marker(*m_hover, mode == RoadEditorMode::PlaceSpawner, true);
             if (m_showTrafficControls)
@@ -188,6 +197,8 @@ namespace ts
             }
         }
 
+        template<class Context> void renderCity(Context& ctx,const LaneNetwork& network,const TrafficDemandSystem& demand) const {m_cityEditor.render(ctx,network,demand);}
+        void renderCityPanel(TrafficDemandSystem& demand,const LaneNetwork& network){m_cityEditor.panel(demand,network);}
         void renderDemandPanel(TrafficDemandSystem& demand, VehicleSystem& vehicles, const LaneNetwork& network)
         {
             ImGui::TextWrapped("Use the Source and Destination tools to place traffic endpoints on a lane.");
@@ -196,12 +207,11 @@ namespace ts
                 ImGui::OpenPopup("Remove all endpoints?");
             if (ImGui::BeginPopupModal("Remove all endpoints?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
             {
-                ImGui::TextWrapped("Remove all demand and active vehicles?");
+                ImGui::TextWrapped("Remove manual spawners, receivers and their destination-bound vehicles? Independent city buildings remain.");
                 if (ImGui::Button("Remove"))
                 {
-                    vehicles.clear();
-                    demand.spawners().clear();
-                    demand.receivers().clear();
+                    for(const auto& r:demand.receivers())vehicles.cancelForReceiver(r.endpoint.id);
+                    demand.spawners().clear(); demand.receivers().clear();
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::SameLine();
@@ -369,6 +379,7 @@ namespace ts
         }
 
     private:
+        CityEditor m_cityEditor;
         bool m_showTrafficControls = true;
         bool m_showDemandMarkers   = true;
         std::optional<TrafficEndpoint> m_hover;

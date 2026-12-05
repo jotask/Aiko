@@ -83,7 +83,7 @@ namespace ts
             return;
         }
 
-        if (m_settings.mode == RoadEditorMode::LaneConnections || m_settings.mode == RoadEditorMode::PlaceSpawner || m_settings.mode == RoadEditorMode::PlaceReceiver || m_settings.mode == RoadEditorMode::SandboxTools)
+        if (m_settings.mode == RoadEditorMode::LaneConnections || m_settings.mode == RoadEditorMode::PlaceSpawner || m_settings.mode == RoadEditorMode::PlaceReceiver || m_settings.mode == RoadEditorMode::PlaceBuilding || m_settings.mode == RoadEditorMode::SandboxTools)
         {
             return;
         }
@@ -177,6 +177,7 @@ namespace ts
 
             case RoadEditorMode::PlaceSpawner:
             case RoadEditorMode::PlaceReceiver:
+            case RoadEditorMode::PlaceBuilding:
             case RoadEditorMode::SandboxTools:
             case RoadEditorMode::LaneConnections:
                 break;
@@ -600,7 +601,7 @@ namespace ts
     void RoadEditor::render(aiko::RenderContext& ctx, const RoadNetwork& network, const RoadLayout& layout)
     {
 
-        if (m_settings.mode == RoadEditorMode::LaneConnections || m_settings.mode == RoadEditorMode::PlaceSpawner || m_settings.mode == RoadEditorMode::PlaceReceiver || m_settings.mode == RoadEditorMode::SandboxTools)
+        if (m_settings.mode == RoadEditorMode::LaneConnections || m_settings.mode == RoadEditorMode::PlaceSpawner || m_settings.mode == RoadEditorMode::PlaceReceiver || m_settings.mode == RoadEditorMode::PlaceBuilding || m_settings.mode == RoadEditorMode::SandboxTools)
         {
             return;
         }
