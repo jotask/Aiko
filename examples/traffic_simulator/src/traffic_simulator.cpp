@@ -230,7 +230,7 @@ namespace ts
             {
                 if (m_workspace.showWorldOverlays() || settings.mode==RoadEditorMode::PlaceSpawner || settings.mode==RoadEditorMode::PlaceReceiver)
                     m_endpointEditor.render(renderer(),m_laneNetwork,m_demand,settings.mode,m_vehicles);
-                m_sandbox.render(renderer(),m_network,m_laneNetwork,m_vehicles);
+                m_sandbox.render(renderer(),m_network,m_layout,m_laneNetwork,m_vehicles);
             });
             
         }

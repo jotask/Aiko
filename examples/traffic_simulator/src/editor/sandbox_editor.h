@@ -1,4 +1,5 @@
 #pragma once
+#include "city/pedestrian_crossing_geometry.h"
 #include "city_settings_editor.h"
 #include "diagnostics/traffic_statistics.h"
 #include "movement_signal_editor.h"
@@ -189,38 +190,46 @@ namespace ts
             status = "Updated traffic control at junction " + std::to_string(node);
         }
         template<class Context>
-        void render(Context& ctx, const RoadNetwork& roads, const LaneNetwork& network, const VehicleSystem& vehicles) const
+        void render(Context& ctx, const RoadNetwork& roads, const RoadLayout& layout, const LaneNetwork& network, const VehicleSystem& vehicles) const
         {
             // Zebra stripes on the incoming lane mouths and an aggregate WALK
             // marker. This first crossing model reserves the whole junction.
             for (const auto& [node, crossing]: vehicles.pedestrianCrossings())
             {
-                const aiko::Color color = crossing.walking ? aiko::Color{.25f, 1, .5f, 1} : crossing.waiting ? aiko::Color{1, .72f, .2f, 1} : aiko::Color{.9f, .9f, .9f, 1};
-                for (const auto& lane: network.lanes())
+                const auto paths = pedestrianCrossingPaths(node, layout, network);
+                if (paths.empty())
+                    continue;
+                constexpr aiko::Color stripes{.88f, .88f, .88f, 1};
+                constexpr aiko::Color walking{.25f, 1, .5f, 1};
+                constexpr aiko::Color waiting{1, .72f, .2f, 1};
+                for (const auto& path: paths)
                 {
-                    if (lane.endNodeId != node || lane.samples.empty())
-                        continue;
-                    const auto& p = lane.samples.back().position;
-                    const auto& t = lane.samples.back().tangent;
-                    const aiko::vec2 n{-t.y, t.x};
-                    for (int i = 0; i < 5; ++i)
-                    {
-                        const auto a = p - t * (.25f + i * .55f) - n * (lane.width * .44f);
-                        const auto b = a + n * (lane.width * .88f);
-                        ctx.drawLine({a.x, a.y, .66f}, {b.x, b.y, .66f}, color);
-                    }
+                    // Zebra bars run along the road, distributed across its
+                    // full width (both directions and shoulders).
+                    const float pitch = std::max(.55f, 2.0f * path.halfWidth / 128.0f);
+                    for (float x = -path.halfWidth + pitch * .5f; x < path.halfWidth; x += pitch)
+                        for (int k = -1; k <= 1; ++k)
+                        {
+                            const float lateral = std::clamp(x + float(k) * .07f, -path.halfWidth, path.halfWidth);
+                            const auto a = path.point(lateral, .06f), b = path.point(lateral, PedestrianCrossingPath::Depth - .06f);
+                            ctx.drawLine({a.x, a.y, .66f}, {b.x, b.y, .66f}, stripes);
+                        }
                 }
-                if (const auto* n = roads.getNode(node))
+                const auto drawPedestrian = [&](unsigned i, float progress, bool isWalking)
                 {
-                    const auto p = n->position;
-                    ctx.drawCircle({p.x, p.y, .85f}, {1.0f}, 16, color);
-                    if (crossing.walking)
-                    {
-                        const float progress = 1.0f - std::clamp(crossing.remaining / crossing.walkingSeconds, 0.0f, 1.0f);
-                        for (unsigned i = 0; i < std::min(5u, crossing.walking); ++i)
-                            ctx.drawCircle({p.x - 2 + 4 * progress, p.y + .5f * static_cast<float>(i), .9f}, {.22f}, 8, color);
-                    }
-                }
+                    const auto& path   = paths[i % paths.size()];
+                    const auto slot    = i / paths.size();
+                    const bool reverse = slot % 2 != 0;
+                    const float offset = (float(slot % 3) - 1.0f) * .28f;
+                    const auto p       = path.pedestrian(progress, reverse, offset);
+                    // Queued pedestrians stand behind the curb, not on asphalt.
+                    const auto pos = isWalking ? p : p + path.across * ((reverse ? 1.0f : -1.0f) * (.45f + .35f * float(slot / 2)));
+                    ctx.drawCircle({pos.x, pos.y, .90f}, {.22f}, 12, isWalking ? walking : waiting);
+                };
+                for (unsigned i = 0; i < std::min(10u, crossing.waiting); ++i)
+                    drawPedestrian(i, 0.0f, false);
+                for (unsigned i = 0; i < crossing.walking; ++i)
+                    drawPedestrian(i, crossing.progress(), true);
             }
 
             constexpr aiko::Color highlight{0.25f, 0.9f, 1.0f, 1.0f};

@@ -55,6 +55,11 @@ namespace ts
     {
         float arrivalInterval = 12.0f, walkingSeconds = 8.0f;
         float elapsed = 0, remaining = 0, vehicleWindow = 0;
+        float activeWalkingSeconds = 0;
+        float progress() const
+        {
+            return walking && activeWalkingSeconds > 0 ? std::clamp(1.0f - remaining / activeWalkingSeconds, 0.0f, 1.0f) : 0.0f;
+        }
         unsigned waiting = 0, walking = 0;
         std::uint64_t completed = 0;
         static bool valid(float interval, float duration)
@@ -96,12 +101,12 @@ namespace ts
             {
                 walking = std::min(10u, waiting);
                 waiting -= walking;
-                remaining = walkingSeconds;
+                remaining = activeWalkingSeconds = walkingSeconds;
             }
         }
         void restart()
         {
-            elapsed = remaining = vehicleWindow = 0;
+            elapsed = remaining = vehicleWindow = activeWalkingSeconds = 0;
             waiting = walking = 0;
             completed         = 0;
         }
