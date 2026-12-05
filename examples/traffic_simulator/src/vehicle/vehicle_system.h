@@ -4,6 +4,8 @@
 #include "intelligent_driver_model.h"
 #include "driving_speed.h"
 #include "mobil_model.h"
+#include "junction_conflict_matrix.h"
+#include "junction_approach_model.h"
 #include "navigation/lane_sampler.h"
 #include "navigation/network_edit_reconciliation.h"
 
@@ -25,6 +27,20 @@ namespace ts
         static constexpr float MaxStep = 0.05f;
         const std::vector<Vehicle>& vehicles() const { return m_vehicles; }
         std::uint64_t cancelled() const { return m_cancelled; }
+        std::size_t junctionConflictPairs() const { return m_conflictMatrix.conflictCount(); }
+        std::size_t junctionMovementPairs() const { return m_conflictMatrix.pairCount(); }
+        std::size_t junctionGrantCount() const
+        {
+            std::size_t count = 0;
+            for (const auto& [node, grants] : m_reservations) { (void)node; count += grants.size(); }
+            return count;
+        }
+        std::size_t maxConcurrentJunctionGrants() const { return m_maxConcurrentJunctionGrants; }
+        bool predictiveApproachEnabled() const { return m_predictiveApproachEnabled; }
+        void setPredictiveApproachEnabled(bool enabled) { m_predictiveApproachEnabled = enabled; }
+        std::size_t junctionPacedCount() const { return m_junctionPacedCount; }
+        std::size_t junctionBlockedExitCount() const { return m_junctionBlockedExitCount; }
+        std::size_t junctionWaitingCount() const { return m_junctionWaitingCount; }
         bool mobilEnabled() const { return m_mobilEnabled; }
         void setMobilEnabled(bool enabled) { m_mobilEnabled = enabled; }
         void requestTestLaneChange() { m_testLaneChange = true; }
@@ -36,6 +52,8 @@ namespace ts
             m_cancelled += m_vehicles.size();
             m_vehicles.clear();
             m_reservations.clear();
+            m_clearanceForecasts.clear();
+            m_junctionPacedCount = m_junctionBlockedExitCount = m_junctionWaitingCount = 0;
         }
 
         // Reconcile before publishing the replacement lane network. Retain the
@@ -45,6 +63,14 @@ namespace ts
                             const LaneGraph& graph, ReceiverLookup&& receiverLookup)
         {
             m_laneChangeGraph = graph;
+            float maxLength = 0.0f, maxWidth = 0.0f;
+            for (const auto type : {VehicleType::Car, VehicleType::Van, VehicleType::LightTruck})
+            {
+                const auto p = vehicleProperties(type,DriverStyle::Normal);
+                maxLength = std::max(maxLength,p.length);
+                maxWidth = std::max(maxWidth,p.width);
+            }
+            m_conflictMatrix.rebuild(next,maxLength,maxWidth,StopLineMargin);
             const auto oldSize = m_vehicles.size();
             std::erase_if(m_vehicles, [&](Vehicle& v)
             {
@@ -63,6 +89,16 @@ namespace ts
                 if (v.part == VehiclePathPart::Lane)
                 {
                     if (!samePathGeometry(previous.getLane(currentId), current)) return true;
+                    if (v.laneIndex < route.connections.size() &&
+                        current->length-v.distance < v.length*0.5f+StopLineMargin)
+                    {
+                        const auto& movement = route.connections[v.laneIndex];
+                        const auto* oldLink = previous.getConnection(movement);
+                        const auto* newLink = next.getConnection(movement);
+                        if (oldLink && hasGrant(m_reservations,oldLink->nodeId,movement,v.id) &&
+                            (!samePathGeometry(oldLink,newLink) || oldLink->nodeId != newLink->nodeId ||
+                             !samePathGeometry(previous.getLane(movement.to),next.getLane(movement.to)))) return true;
+                    }
                     // A rear bumper can still occupy the previous connection.
                     if (v.laneIndex > 0 && v.distance < v.length * 0.5f + StopLineMargin)
                     {
@@ -78,6 +114,12 @@ namespace ts
                     const auto* newLink = next.getConnection(id);
                     if (!samePathGeometry(oldLink, newLink) || oldLink->nodeId != newLink->nodeId) return true;
                     if (!samePathGeometry(previous.getLane(id.to), next.getLane(id.to))) return true;
+                    if (v.laneIndex > 0 && current && current->length+v.distance < v.length*0.5f+StopLineMargin)
+                    {
+                        const auto& prior = route.connections[v.laneIndex-1];
+                        if (!samePathGeometry(previous.getLane(currentId),current) ||
+                            !samePathGeometry(previous.getConnection(prior),next.getConnection(prior))) return true;
+                    }
                 }
 
                 bool valid = route.lanes.back() == receiver->lane;
@@ -94,6 +136,14 @@ namespace ts
                     return false;
                 }
 
+                // A committed nose cannot be rerouted onto a different movement.
+                if (v.part == VehiclePathPart::Lane && v.laneIndex < route.connections.size() &&
+                    current && current->length-v.distance < v.length*0.5f+StopLineMargin)
+                {
+                    const auto& movement = route.connections[v.laneIndex];
+                    const auto* link = previous.getConnection(movement);
+                    if (link && hasGrant(m_reservations,link->nodeId,movement,v.id)) return true;
+                }
                 // Reroute from the occupied lane; if on a connection, finish it
                 // first and reroute from its outgoing lane. Retain the prefix so
                 // existing junction rear-clearance tracking remains intact.
@@ -119,14 +169,16 @@ namespace ts
                 return false;
             });
             m_cancelled += oldSize - m_vehicles.size();
-            // Recompute grants from surviving occupants on the next tick.
-            m_reservations.clear();
+            // Keep exact committed grants for surviving vehicles. The next
+            // tick reconstructs all grants against the new conflict matrix.
+            pruneGrants();
         }
 
         void cancelForReceiver(TrafficEndpointId id)
         {
             m_cancelled += std::erase_if(m_vehicles, [id](const Vehicle& v) { return v.receiver == id; });
-            m_reservations.clear();
+            // Do not revoke unrelated committed approaches.
+            pruneGrants();
         }
 
         // The spawn position must have room for the entire vehicle and its gap.
@@ -136,6 +188,14 @@ namespace ts
             const auto* lane = network.getLane(id);
             if (!lane || !std::isfinite(distance) || distance < 0.0f || distance > lane->length)
                 return false;
+            // A spawner must not insert a vehicle into the protected junction mouth.
+            const float clearance = length*0.5f+StopLineMargin;
+            if ((distance > lane->length-clearance || distance < clearance) &&
+                std::any_of(network.connections().begin(),network.connections().end(),
+                    [&](const LaneConnection& link) {
+                        return (distance > lane->length-clearance && link.id.from == id) ||
+                               (distance < clearance && link.id.to == id);
+                    })) return false;
             for (const auto& other : m_vehicles)
             {
                 float separation = Infinity;
@@ -244,12 +304,14 @@ namespace ts
             DriverParameters driver;
         };
         using Occupancy = std::map<PathKey, std::vector<Occupant>>;
-        using Reservations = std::map<NodeId, VehicleId>;
+        struct JunctionGrant { LaneConnectionId movement; VehicleId vehicle; };
+        using Reservations = std::map<NodeId, std::vector<JunctionGrant>>;
         struct Leader
         {
             float gap = Infinity;
             float speed = 0.0f;
             float travelLimit = Infinity;
+            float approachSpeedLimit = Infinity;
         };
         struct Motion { float speed = 0.0f; float distance = 0.0f; };
         enum class Result { Moving, Arrived, Invalid };
@@ -434,60 +496,218 @@ namespace ts
             if (test) m_lastTestAccepted = testUsed;
         }
 
-        // One owner per junction, including the time needed for the rear bumper
-        // to clear the outgoing mouth. This is intentionally more conservative
-        // than a full conflict matrix or priority/signalling system.
-        Reservations reserveJunctions(const LaneNetwork& network, const Occupancy& occupancy) const
+        // A grant belongs to an exact movement, not the whole intersection.
+        // Committed approaches, crossing vehicles and rear-clearance occupants
+        // are installed first. A committed vehicle must never lose its grant.
+        static bool hasGrant(const Reservations& grants, NodeId node,
+                             const LaneConnectionId& movement, VehicleId id)
+        {
+            const auto it = grants.find(node);
+            return it != grants.end() && std::any_of(it->second.begin(), it->second.end(),
+                [&](const JunctionGrant& g) { return g.vehicle == id && g.movement == movement; });
+        }
+
+        void pruneGrants()
+        {
+            for (auto it = m_reservations.begin(); it != m_reservations.end(); )
+            {
+                std::erase_if(it->second,[&](const JunctionGrant& g)
+                {
+                    return std::none_of(m_vehicles.begin(),m_vehicles.end(),
+                        [&](const Vehicle& v) { return v.id == g.vehicle; });
+                });
+                if (it->second.empty()) it = m_reservations.erase(it);
+                else ++it;
+            }
+        }
+
+        // A forecast is advisory. Only the exact conflict-free grant can
+        // authorize crossing the protected stop line.
+        JunctionApproachInput approachInput(const Vehicle& v, const Lane& lane,
+                                            const LaneNetwork& network) const
+        {
+            const float distance = std::max(0.0f, lane.length-v.distance);
+            return {distance, std::max(0.0f,distance-v.length*0.5f-StopLineMargin),
+                v.speed, targetDrivingSpeed(v,network), v.driver.acceleration,
+                v.driver.comfortableBraking};
+        }
+
+        struct ClearanceForecast
+        {
+            LaneConnectionId movement;
+            VehicleId vehicle;
+            float seconds;
+        };
+        using ClearanceForecasts = std::map<NodeId,std::vector<ClearanceForecast>>;
+
+        void updateClearanceForecasts(const LaneNetwork& network)
+        {
+            m_clearanceForecasts.clear();
+            if (!m_predictiveApproachEnabled) return;
+            // Look up owners once; never scan all vehicles for each approach.
+            std::map<VehicleId,const Vehicle*> owners;
+            for (const auto& v : m_vehicles) owners.emplace(v.id,&v);
+            for (const auto& [node, grants] : m_reservations)
+            {
+                for (const auto& g : grants)
+                {
+                    float seconds = JunctionApproachModel::Unknown;
+                    const auto it = owners.find(g.vehicle);
+                    const auto* link = network.getConnection(g.movement);
+                    if (it != owners.end() && link)
+                    {
+                        const auto& v = *it->second;
+                        const auto& route = v.trip.route;
+                        const float rear = v.length*0.5f+StopLineMargin;
+                        float remaining = -1.0f;
+                        if (v.laneIndex < route.connections.size() && route.connections[v.laneIndex] == g.movement)
+                        {
+                            if (v.part == VehiclePathPart::Connection)
+                                remaining = link->length-v.distance+rear;
+                            else if (const auto* lane = network.getLane(g.movement.from))
+                                remaining = lane->length-v.distance+link->length+rear;
+                        }
+                        else if (v.laneIndex > 0 && route.connections[v.laneIndex-1] == g.movement)
+                        {
+                            if (v.part == VehiclePathPart::Lane) remaining = rear-v.distance;
+                            else if (const auto* lane = network.getLane(route.lanes[v.laneIndex]))
+                                remaining = rear-lane->length-v.distance;
+                        }
+                        // A stopped owner may be gridlocked. Do not promise its release.
+                        if (remaining >= 0.0f && v.speed > 0.15f)
+                        {
+                            const float turnLimit = link->turnType == LaneTurnType::Straight ? 50.0f/3.6f : 20.0f/3.6f;
+                            const float crossingSpeed = std::min({v.speed,turnLimit,targetDrivingSpeed(v,network)});
+                            const float estimate = JunctionApproachModel::clearanceTime(
+                                {remaining,v.speed,crossingSpeed});
+                            if (std::isfinite(estimate) && estimate >= 0.0f) seconds = estimate;
+                        }
+                    }
+                    m_clearanceForecasts[node].push_back({g.movement,g.vehicle,seconds});
+                }
+            }
+        }
+
+        float conflictingClearanceTime(NodeId node, const LaneConnectionId& movement, VehicleId self) const
+        {
+            const auto group = m_clearanceForecasts.find(node);
+            if (group == m_clearanceForecasts.end()) return JunctionApproachModel::Unknown;
+            float seconds = 0.0f;
+            bool found = false;
+            for (const auto& f : group->second)
+            {
+                if (f.vehicle == self || !m_conflictMatrix.conflicts(node,movement,f.movement)) continue;
+                found = true;
+                if (!std::isfinite(f.seconds)) return JunctionApproachModel::Unknown;
+                seconds = std::max(seconds,f.seconds);
+            }
+            return found ? seconds : JunctionApproachModel::Unknown;
+        }
+
+        Reservations reserveJunctions(const LaneNetwork& network, const Occupancy& occupancy)
         {
             Reservations result;
-            struct Request { NodeId node; VehicleId id; float distance; };
+            m_junctionBlockedExitCount = 0;
+            m_junctionWaitingCount = 0;
+            struct Request { NodeId node; JunctionGrant grant; float distance; };
             std::vector<Request> requests;
+            const auto protect = [&](NodeId node, const LaneConnectionId& movement, VehicleId id)
+            {
+                if (!hasGrant(result,node,movement,id)) result[node].push_back({movement,id});
+            };
+            const auto compatible = [&](const Request& request)
+            {
+                const auto it = result.find(request.node);
+                if (it == result.end()) return true;
+                for (const auto& g : it->second)
+                    if (g.vehicle != request.grant.vehicle &&
+                        m_conflictMatrix.conflicts(request.node,g.movement,request.grant.movement)) return false;
+                return true;
+            };
             for (const auto& v : m_vehicles)
             {
                 const auto& route = v.trip.route;
                 if (v.part == VehiclePathPart::Connection)
                 {
                     if (const auto* link = network.getConnection(route.connections[v.laneIndex]))
-                        result.try_emplace(link->nodeId, v.id);
+                        protect(link->nodeId,link->id,v.id);
+                    if (v.laneIndex > 0)
+                    {
+                        const auto* lane = network.getLane(route.lanes[v.laneIndex]);
+                        if (lane && lane->length+v.distance < v.length*0.5f+StopLineMargin)
+                            if (const auto* prior = network.getConnection(route.connections[v.laneIndex-1]))
+                                protect(prior->nodeId,prior->id,v.id);
+                    }
                     continue;
                 }
-                if (v.laneIndex > 0 && v.distance < v.length * 0.5f + StopLineMargin)
+                if (v.laneIndex > 0 && v.distance < v.length*0.5f+StopLineMargin)
                 {
-                    if (const auto* previous = network.getConnection(route.connections[v.laneIndex - 1]))
-                        result.try_emplace(previous->nodeId, v.id);
+                    if (const auto* prior = network.getConnection(route.connections[v.laneIndex-1]))
+                        protect(prior->nodeId,prior->id,v.id);
                 }
                 if (v.laneChange || v.laneIndex >= route.connections.size()) continue;
                 const auto* lane = network.getLane(route.lanes[v.laneIndex]);
                 const auto* link = network.getConnection(route.connections[v.laneIndex]);
-                const auto* next = network.getLane(route.lanes[v.laneIndex + 1]);
+                const auto* next = network.getLane(route.lanes[v.laneIndex+1]);
                 if (!lane || !link || !next) continue;
-                const float distance = lane->length - v.distance;
-                if (distance > RequestDistance) continue;
-                // Only the first car of each approach can request admission.
-                if (firstAhead(occupancy, laneKey(lane->id), v.distance, v.id)) continue;
-                // Do not block a junction if there is no space at its exit.
-                if (const auto* ahead = firstAhead(occupancy, laneKey(next->id), 0.0f, v.id))
+                const float distance = lane->length-v.distance;
+                if (distance < v.length*0.5f+StopLineMargin &&
+                    hasGrant(m_reservations,link->nodeId,link->id,v.id))
                 {
-                    const float required = (v.length + ahead->length) * 0.5f + v.driver.minimumGap;
-                    if (ahead->distance < required) continue;
+                    protect(link->nodeId,link->id,v.id);
+                    continue;
                 }
-                requests.push_back({link->nodeId, v.id, distance});
+                if (distance > (m_predictiveApproachEnabled ? m_approachParameters.maximumRequestDistance : RequestDistance)) continue;
+                float eta = JunctionApproachModel::Unknown;
+                float horizon = RequestDistance;
+                if (m_predictiveApproachEnabled)
+                {
+                    const auto input = approachInput(v,*lane,network);
+                    const float prediction = JunctionApproachModel::requestDistance(input,m_approachParameters);
+                    if (std::isfinite(prediction))
+                        horizon = std::clamp(prediction,RequestDistance,m_approachParameters.maximumRequestDistance);
+                    eta = JunctionApproachModel::arrivalTime(input);
+                    if (!std::isfinite(eta) || eta < 0.0f) eta = JunctionApproachModel::Unknown;
+                    // Limit early exclusive grants, but preserve legacy near-line requests
+                    // even when arrival prediction is unavailable or the car is stopped.
+                    if (distance > RequestDistance && eta > m_approachParameters.maximumGrantLeadTime) continue;
+                }
+                if (distance > horizon) continue;
+                if (firstAhead(occupancy,laneKey(lane->id),v.distance,v.id)) continue;
+                if (const auto* ahead = firstAhead(occupancy,laneKey(next->id),0.0f,v.id))
+                {
+                    const float required = (v.length+ahead->length)*0.5f +
+                        std::max(v.driver.minimumGap,ahead->driver.minimumGap);
+                    if (ahead->distance < required + (m_predictiveApproachEnabled ? v.length*0.5f+StopLineMargin : 0.0f))
+                    {
+                        ++m_junctionBlockedExitCount;
+                        continue;
+                    }
+                }
+                requests.push_back({link->nodeId,{link->id,v.id},distance});
             }
-            // Retain a previous grant while its owner is still eligible. This
-            // avoids switching back and forth every simulation substep.
-            for (const auto& request : requests)
+            std::sort(requests.begin(),requests.end(),[](const auto& a,const auto& b)
             {
-                const auto previous = m_reservations.find(request.node);
-                if (previous != m_reservations.end() && previous->second == request.id)
-                    result.try_emplace(request.node, request.id);
-            }
-            // Deterministic arbitration: oldest active trip first, then distance.
-            // This is a test policy, not real-world right-of-way.
-            std::sort(requests.begin(), requests.end(), [](const auto& a, const auto& b)
-            {
-                return std::tie(a.id, a.distance) < std::tie(b.id, b.distance);
+                return std::tie(a.grant.vehicle,a.distance) < std::tie(b.grant.vehicle,b.distance);
             });
-            for (const auto& request : requests) result.try_emplace(request.node, request.id);
+            // Preserve eligible uncommitted grants unless now conflicting with
+            // protected occupants (e.g. after network reconciliation).
+            for (const auto& r : requests)
+                if (hasGrant(m_reservations,r.node,r.grant.movement,r.grant.vehicle) && compatible(r))
+                    protect(r.node,r.grant.movement,r.grant.vehicle);
+            // Older denied requests block younger conflicting requests. This
+            // lets existing traffic drain rather than perpetually filling a gap.
+            std::vector<Request> waiting;
+            for (const auto& r : requests)
+            {
+                if (hasGrant(result,r.node,r.grant.movement,r.grant.vehicle)) continue;
+                const bool olderWaiting = std::any_of(waiting.begin(),waiting.end(),[&](const Request& w)
+                {
+                    return w.node == r.node && m_conflictMatrix.conflicts(r.node,w.grant.movement,r.grant.movement);
+                });
+                if (!olderWaiting && compatible(r)) protect(r.node,r.grant.movement,r.grant.vehicle);
+                else { waiting.push_back(r); ++m_junctionWaitingCount; }
+            }
             return result;
         }
 
@@ -546,12 +766,33 @@ namespace ts
                 {
                     const auto* link = network.getConnection(route.connections[index]);
                     if (!link) { leader.travelLimit = 0.0f; break; }
-                    const auto grant = m_reservations.find(link->nodeId);
                     // A grant only authorizes the immediate upcoming connection.
                     // Never cross a second junction in the same substep.
-                    if (!firstPart || grant == m_reservations.end() || grant->second != v.id)
+                    if (!firstPart || !hasGrant(m_reservations,link->nodeId,link->id,v.id))
                     {
-                        consider(traversed - v.length * 0.5f, 0.0f, StopLineMargin);
+                        const float gap = traversed-v.length*0.5f;
+                        bool paced = false;
+                        if (m_predictiveApproachEnabled && firstPart && !v.laneChange)
+                        {
+                            const auto* lane = network.getLane(route.lanes[index]);
+                            const float clear = conflictingClearanceTime(link->nodeId,link->id,v.id);
+                            if (lane && std::isfinite(clear))
+                            {
+                                const auto input = approachInput(v,*lane,network);
+                                const float speed = JunctionApproachModel::pacedSpeed(input,clear,m_approachParameters);
+                                if (std::isfinite(speed) && speed > 0.0f && input.stopDistance > 0.0f)
+                                {
+                                    // Independently bound comfortable stopping speed. Never
+                                    // let a forecast authorize even the front bumper to enter.
+                                    const float brake = std::max(0.1f,v.driver.comfortableBraking);
+                                    const float stoppingSpeed = std::sqrt(2.0f*brake*input.stopDistance);
+                                    leader.approachSpeedLimit = std::min({speed,stoppingSpeed,input.desiredSpeed});
+                                    leader.travelLimit = std::min(leader.travelLimit,input.stopDistance);
+                                    paced = true;
+                                }
+                            }
+                        }
+                        if (!paced) consider(gap,0.0f,StopLineMargin);
                         break;
                     }
                     part = VehiclePathPart::Connection;
@@ -624,6 +865,13 @@ namespace ts
             auto occupancy = makeOccupancy();
             startLaneChanges(dt, network, occupancy);
             m_reservations = reserveJunctions(network, occupancy);
+            updateClearanceForecasts(network);
+            m_junctionPacedCount = 0;
+            for (const auto& [node, grants] : m_reservations)
+            {
+                (void)node;
+                m_maxConcurrentJunctionGrants = std::max(m_maxConcurrentJunctionGrants,grants.size());
+            }
             std::vector<Motion> motions;
             motions.reserve(m_vehicles.size());
             // Read only the old state until all decisions have been calculated.
@@ -631,6 +879,11 @@ namespace ts
             {
                 const auto leader = findLeader(v, network, occupancy);
                 float target = targetDrivingSpeed(v, network);
+                if (std::isfinite(leader.approachSpeedLimit))
+                {
+                    target = std::max(0.1f,std::min(target,leader.approachSpeedLimit));
+                    ++m_junctionPacedCount;
+                }
                 if (v.laneChange)
                 {
                     const auto* lane = network.getLane(v.laneChange->targetTrip.route.lanes.front());
@@ -655,6 +908,7 @@ namespace ts
                 }
                 motions.push_back({nextSpeed, travel});
             }
+            const auto beforeMotion = m_vehicles.size();
             std::size_t i = 0;
             std::erase_if(m_vehicles, [&](Vehicle& v)
             {
@@ -666,6 +920,7 @@ namespace ts
                 if (result == Result::Invalid) ++m_cancelled;
                 return result != Result::Moving;
             });
+            if (m_vehicles.size() != beforeMotion) pruneGrants();
         }
 
         LaneGraph m_laneChangeGraph;
@@ -675,6 +930,14 @@ namespace ts
         bool m_lastTestAccepted = false;
         std::uint64_t m_laneChangesStarted = 0;
         std::uint64_t m_laneChangesCompleted = 0;
+        JunctionApproachParameters m_approachParameters{};
+        bool m_predictiveApproachEnabled = false;
+        ClearanceForecasts m_clearanceForecasts;
+        std::size_t m_junctionPacedCount = 0;
+        std::size_t m_junctionBlockedExitCount = 0;
+        std::size_t m_junctionWaitingCount = 0;
+        JunctionConflictMatrix m_conflictMatrix;
+        std::size_t m_maxConcurrentJunctionGrants = 0;
         Reservations m_reservations;
         std::vector<Vehicle> m_vehicles;
         VehicleId m_nextId = 1;

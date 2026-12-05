@@ -113,6 +113,19 @@ namespace ts
                 totalSpeed * 3.6f / static_cast<float>(vehicles.vehicles().size());
             ImGui::Text("Stopped: %zu | Mean speed: %.1f km/h", stopped, meanSpeed);
             ImGui::Text("Cancelled trips: %llu",static_cast<unsigned long long>(vehicles.cancelled()));
+            ImGui::Text("Junction conflicts: %zu / %zu movement pairs",
+                vehicles.junctionConflictPairs(), vehicles.junctionMovementPairs());
+            ImGui::Text("Junction grants: %zu | Peak at one junction: %zu",
+                vehicles.junctionGrantCount(), vehicles.maxConcurrentJunctionGrants());
+            bool predictive = vehicles.predictiveApproachEnabled();
+            if (ImGui::Checkbox("Predictive junction approaches", &predictive))
+                vehicles.setPredictiveApproachEnabled(predictive);
+            ImGui::Text("Paced: %zu | Waiting conflicts: %zu | Blocked exits: %zu",
+                vehicles.junctionPacedCount(),vehicles.junctionWaitingCount(),vehicles.junctionBlockedExitCount());
+            std::size_t stoppedInside = 0;
+            for (const auto& v : vehicles.vehicles())
+                if (v.part == VehiclePathPart::Connection && v.speed < 0.15f) ++stoppedInside;
+            ImGui::Text("Stopped inside junction: %zu",stoppedInside);
             bool mobil = vehicles.mobilEnabled();
             if (ImGui::Checkbox("Enable MOBIL (student model)", &mobil)) vehicles.setMobilEnabled(mobil);
             if (ImGui::Button("Request test lane change")) vehicles.requestTestLaneChange();
