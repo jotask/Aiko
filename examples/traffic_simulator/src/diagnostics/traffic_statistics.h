@@ -16,6 +16,8 @@ namespace ts
         float meanKmh = 0;
         JourneyCounts journeys{};
         CityMetrics city{};
+        CitizenMetrics citizens{};
+        std::size_t citizenCount=0,walkingCount=0;
         std::size_t cityBuildings=0,cityWorkers=0,cityCargo=0;
         double cargoInTransit=0;
         double ringOuterVehicleSeconds = 0, ringInnerVehicleSeconds = 0;
@@ -71,7 +73,7 @@ namespace ts
             if (s.active)
                 s.meanKmh /= static_cast<float>(s.active);
             s.journeys = demand.journeys().counts();
-            s.city=demand.city().metrics();s.cityBuildings=demand.city().buildings().size();s.cityWorkers=demand.city().workers().size();s.cityCargo=demand.city().cargoJobs().size();s.cargoInTransit=demand.city().inTransitUnits();
+            s.city=demand.city().metrics();s.citizens=demand.city().citizenMetrics();s.citizenCount=demand.city().citizens().size();s.walkingCount=demand.city().walkingCount();s.cityBuildings=demand.city().buildings().size();s.cityWorkers=demand.city().workers().size();s.cityCargo=demand.city().cargoJobs().size();s.cargoInTransit=demand.city().inTransitUnits();
             s.ringOuterVehicleSeconds = m_outer;
             s.ringInnerVehicleSeconds = m_inner;
             s.spawned                 = demand.totalSpawned();
@@ -89,9 +91,9 @@ namespace ts
         bool exportCsv(const char* path) const
         {
             std::ofstream out(path);
-            out << "seconds,active,stopped,inside_stopped,mean_kmh,spawned,arrived,cancelled,lane_changes,conflicts,blocked,stop_held,signal_held,precedence,stopped_vehicle_seconds,requested,pending,journey_active,journey_arrived,journey_cancelled,rejected,mean_queue_s,mean_travel_s,ring_outer_vehicle_seconds,ring_inner_vehicle_seconds,buildings,workers_away,cargo_jobs,delivered_units,lost_units,deliveries,failed_deliveries,commutes,returns,failed_commutes,cargo_in_transit\n";
+            out << "seconds,active,stopped,inside_stopped,mean_kmh,spawned,arrived,cancelled,lane_changes,conflicts,blocked,stop_held,signal_held,precedence,stopped_vehicle_seconds,requested,pending,journey_active,journey_arrived,journey_cancelled,rejected,mean_queue_s,mean_travel_s,ring_outer_vehicle_seconds,ring_inner_vehicle_seconds,buildings,workers_away,cargo_jobs,delivered_units,lost_units,deliveries,failed_deliveries,commutes,returns,failed_commutes,cargo_in_transit,citizens,walking,walk_requested,walk_arrived,walk_cancelled,walked_metres,walk_seconds,car_legs,shopping_visits,shopping_returns,stranded\n";
             for (const auto& s: m_history)
-                out << s.seconds << ',' << s.active << ',' << s.stopped << ',' << s.insideStopped << ',' << s.meanKmh << ',' << s.spawned << ',' << s.arrived << ',' << s.cancelled << ',' << s.laneChanges << ',' << s.conflicts << ',' << s.blocked << ',' << s.stopHeld << ',' << s.signalHeld << ',' << s.precedence << ',' << s.delayVehicleSeconds << ',' << s.journeys.requested << ',' << s.journeys.pending << ',' << s.journeys.active << ',' << s.journeys.arrived << ',' << s.journeys.cancelled << ',' << s.journeys.rejected << ',' << s.journeys.meanQueue() << ',' << s.journeys.meanTravel() << ',' << s.ringOuterVehicleSeconds << ',' << s.ringInnerVehicleSeconds << ',' << s.cityBuildings << ',' << s.cityWorkers << ',' << s.cityCargo << ',' << s.city.deliveredUnits << ',' << s.city.lostUnits << ',' << s.city.deliveries << ',' << s.city.failedDeliveries << ',' << s.city.commutes << ',' << s.city.returns << ',' << s.city.failedCommutes << ',' << s.cargoInTransit << '\n';
+                out << s.seconds << ',' << s.active << ',' << s.stopped << ',' << s.insideStopped << ',' << s.meanKmh << ',' << s.spawned << ',' << s.arrived << ',' << s.cancelled << ',' << s.laneChanges << ',' << s.conflicts << ',' << s.blocked << ',' << s.stopHeld << ',' << s.signalHeld << ',' << s.precedence << ',' << s.delayVehicleSeconds << ',' << s.journeys.requested << ',' << s.journeys.pending << ',' << s.journeys.active << ',' << s.journeys.arrived << ',' << s.journeys.cancelled << ',' << s.journeys.rejected << ',' << s.journeys.meanQueue() << ',' << s.journeys.meanTravel() << ',' << s.ringOuterVehicleSeconds << ',' << s.ringInnerVehicleSeconds << ',' << s.cityBuildings << ',' << s.cityWorkers << ',' << s.cityCargo << ',' << s.city.deliveredUnits << ',' << s.city.lostUnits << ',' << s.city.deliveries << ',' << s.city.failedDeliveries << ',' << s.city.commutes << ',' << s.city.returns << ',' << s.city.failedCommutes << ',' << s.cargoInTransit << ',' << s.citizenCount << ',' << s.walkingCount << ',' << s.citizens.walkRequested << ',' << s.citizens.walkArrived << ',' << s.citizens.walkCancelled << ',' << s.citizens.walkedMetres << ',' << s.citizens.walkingSeconds << ',' << s.citizens.carLegs << ',' << s.citizens.shoppingVisits << ',' << s.citizens.shoppingReturns << ',' << s.citizens.stranded << '\n';
             out.close();
             return bool(out);
         }

@@ -31,6 +31,11 @@ namespace
         {
             if(!std::isfinite(v.speed)||v.speed<0||!std::isfinite(v.distance)||!VehicleSystem::pose(v,w.lanes))return false;
             if(v.laneIndex>=v.trip.route.lanes.size())return false;
+            if(v.part==VehiclePathPart::Connection)
+            {
+                const auto* link=w.lanes.getConnection(v.trip.route.connections[v.laneIndex]);
+                if(!link||w.vehicles.citizenCrossingActive(link->nodeId))return false;
+            }
         }
         // Same-path longitudinal footprint overlap check. This is not a full
         // swept-body collision detector (lateral and crossing conflicts need
@@ -193,16 +198,42 @@ namespace
         run(staff,100,true);
         pass &= expect(held&&configured&&economy.find(producer)->resources.front().stock>startStock,"optional staff-dependent production");
         pass &= expect(economy.addResource("Furniture")&&!economy.addResource("Furniture")&&staff.demand.addBuilding(BuildingKind::Office,draft.access.lane,draft.access.fraction,staff.lanes)==0,"custom resource catalogue and overlapping footprint rejection");
-        return pass;
-    }
+        SimulationWorld multimodal;
+        if(!buildScenario(ScenarioPreset::MultimodalCity,multimodal,error)){std::cerr<<error<<'\n';return false;}
+        pass &= expect(multimodal.demand.city().pedestrianNetwork().edgeCount()>0,"automatic pedestrian network");
+        PedestrianGate gate;gate.waiting=1;gate.tick(.05f,true,false);
+        pass &= expect(!gate.open&&gate.held(),"pedestrian waits for committed vehicle clearance");
+        gate.tick(.05f,false,false);pass &= expect(gate.open&&gate.held(),"cleared junction permits pedestrian entry");
+        gate.active=1;gate.tick(.05f,false,false);pass &= expect(!gate.open&&gate.held(),"active pedestrian keeps vehicles held");
+        pass &= expect(run(multimodal,18000,true),"multimodal city invariants");
+        const auto& people=multimodal.demand.city();const auto cm=people.citizenMetrics();
+        bool parkingWalk=false;
+        for(const auto& walk:people.walkRecords())
+        {
+            const auto* source=people.find(walk.source);
+            if(source&&source->kind==BuildingKind::Parking&&walk.finishedAt>=0&&!walk.cancelled)parkingWalk=true;
+        }
+        pass &= expect(parkingWalk&&cm.carLegs>0,"park and walk transfer completed");
+        pass &= expect(cm.shoppingVisits>0&&cm.shoppingReturns>0,"shopping visits and return home");
+        bool ownership=true;
+        for(const auto& [id,r]:multimodal.demand.journeys().records())if(r.request.citizenId)
+        {
+            auto c=people.citizens().find(r.request.citizenId);
+            if(c==people.citizens().end()||!c->second.ownsCar)ownership=false;
+        }
+        pass &= expect(ownership,"car journeys belong to a resident with a car");
+        pass &= expect(!people.citizens().empty()&&cm.walkArrived>0&&cm.stranded==0,"citizens complete individual walking journeys");
+        const auto initialPeople=people.citizens().size();multimodal.restartTraffic();
+        pass &= expect(run(multimodal,18000,true)&&multimodal.demand.city().citizens().size()==initialPeople&&multimodal.demand.city().citizenMetrics().walkArrived==cm.walkArrived,"deterministic citizen restart");
+        return pass; }
 }
 int ts::runSimulationCli(int argc, char** argv)
 {
     using namespace ts;
-    std::string scenario,audit="traffic_audit.csv",journeys="traffic_journeys.csv",comparePrefix,policyName;
+    std::string scenario,audit="traffic_audit.csv",journeys="traffic_journeys.csv",comparePrefix,policyName,walking;
     unsigned preset=static_cast<unsigned>(ScenarioPreset::IDM);std::uint64_t seconds=120,seed=42;
     bool explicitSeed=false,check=false,explicitPreset=false;
-    const auto usage=[](){std::cout<<"TrafficSimulator --headless [--preset N | --scenario FILE] [--seconds N] [--seed N] [--audit FILE] [--journeys FILE] [--check]\n  (no arguments) Open the graphical editor\n  --test         Run regression scenarios (--self-test is an alias)\n  --list         List presets\n  --policy legacy|outside|exit-aware\n  --compare-roundabout PREFIX  Run both policies on identical demand and export five CSV files\n";};
+    const auto usage=[](){std::cout<<"TrafficSimulator --headless [--preset N | --scenario FILE] [--seconds N] [--seed N] [--audit FILE] [--journeys FILE] [--walking FILE] [--check]\n  (no arguments) Open the graphical editor\n  --test         Run regression scenarios (--self-test is an alias)\n  --list         List presets\n  --policy legacy|outside|exit-aware\n  --compare-roundabout PREFIX  Run both policies on identical demand and export five CSV files\n";};
     // argv[0] remains the executable name. --headless is an optional mode marker.
     const int first = argc > 1 && std::string_view(argv[1]) == "--headless" ? 2 : 1;
     for (int i = first; i < argc; ++i)
@@ -217,6 +248,7 @@ int ts::runSimulationCli(int argc, char** argv)
         else if(arg=="--compare-roundabout")comparePrefix=value;
         else if(arg=="--policy")policyName=value;
         else if(arg=="--audit")audit=value;
+        else if(arg=="--walking")walking=value;
         else if(arg=="--journeys")journeys=value;
         else if(arg=="--preset" && parse(value,preset))explicitPreset=true;
         else if(arg=="--seconds" && parse(value,seconds)){}
@@ -254,6 +286,7 @@ int ts::runSimulationCli(int argc, char** argv)
     const auto& city=world.demand.city().metrics();
     if(!world.demand.city().buildings().empty())std::cout<<"city_deliveries="<<city.deliveries<<" delivered_units="<<city.deliveredUnits<<" lost_units="<<city.lostUnits<<" commutes="<<city.commutes<<" returns="<<city.returns<<'\n';
     std::cout<<"ticks="<<world.ticks<<" seed="<<world.demand.seed()<<" requested="<<c.requested<<" pending="<<c.pending<<" active="<<c.active<<" arrived="<<c.arrived<<" cancelled="<<c.cancelled<<" rejected="<<c.rejected<<" mean_queue_s="<<c.meanQueue()<<" mean_travel_s="<<c.meanTravel()<<'\n';
+    if(!walking.empty()&&(walking==audit||walking==journeys||!world.demand.city().exportWalkCsv(walking.c_str()))){std::cerr<<"Walking CSV export failed or path collision\n";return 1;}
     if(!world.statistics.exportCsv(audit.c_str())||!world.demand.journeys().exportCsv(journeys.c_str())){std::cerr<<"CSV export failed\n";return 1;}
     return c.balanced()?0:1;
 }

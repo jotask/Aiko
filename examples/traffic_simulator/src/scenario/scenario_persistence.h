@@ -67,7 +67,7 @@ namespace ts
                 return false;
             }
             out << std::setprecision(std::numeric_limits<double>::max_digits10);
-            out << "AIKO_TRAFFIC_SCENARIO 6\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
+            out << "AIKO_TRAFFIC_SCENARIO 7\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
             out << "NODES " << roads.nodes().size() << '\n';
             for (const auto& n: roads.nodes())
                 out << n.id << ' ' << n.position.x << ' ' << n.position.y << '\n';
@@ -179,6 +179,7 @@ namespace ts
                 out << b.access.fraction << ' ' << static_cast<int>(b.kind) << ' ' << std::quoted(b.name) << ' ' << b.operational << ' '
                     << b.requireStaff << ' ' << b.width << ' ' << b.depth << ' ' << b.setback << ' ' << b.population << ' ' << b.jobs << ' '
                     << b.workSeconds << ' ' << b.commuteInterval << ' ' << b.truckCapacity << ' ' << b.resources.size() << '\n';
+                out << b.carOwnership << ' ' << b.parkingCapacity << ' ' << b.visitorCapacity << ' ' << b.walkingDistance << ' ' << b.shoppingInterval << ' ' << b.shoppingSeconds << ' ' << b.daySeconds << ' ' << b.departureHour << ' ' << b.parkingWalkLimit << ' ' << b.preferPublicParking << '\n';
                 for(const auto& stock:b.resources)
                     out << stock.resource << ' ' << stock.capacity << ' ' << stock.initial << ' ' << stock.target << ' ' << stock.offerFloor << ' '
                         << stock.producePerHour << ' ' << stock.consumePerHour << ' ' << stock.offer << ' ' << stock.demand << '\n';
@@ -215,7 +216,7 @@ namespace ts
             int version        = 0;
             std::size_t n      = 0;
             const auto section = [&](const char* name, std::size_t maximum) { return bool(in >> tag >> n) && tag == name && n <= maximum; };
-            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2 && version != 3 && version != 4 && version != 5 && version != 6))
+            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2 && version != 3 && version != 4 && version != 5 && version != 6 && version != 7))
                 return fail("Unsupported or unreadable scenario");
             float radius = 0;
             bool mobil = false, predict = false, row = false, gap = false;
@@ -501,6 +502,7 @@ namespace ts
                     Building b;int kind;std::size_t slots;
                     if(!readLane(b.access.lane)||!(in>>b.access.fraction>>kind>>std::quoted(b.name)>>b.operational>>b.requireStaff>>b.width>>b.depth>>b.setback>>b.population>>b.jobs>>b.workSeconds>>b.commuteInterval>>b.truckCapacity>>slots)||kind<0||kind>6||slots>w.demand.city().resources().size())return fail("Invalid building definition");
                     b.kind=static_cast<BuildingKind>(kind);
+                    if(version>=7&&!(in>>b.carOwnership>>b.parkingCapacity>>b.visitorCapacity>>b.walkingDistance>>b.shoppingInterval>>b.shoppingSeconds>>b.daySeconds>>b.departureHour>>b.parkingWalkLimit>>b.preferPublicParking))return fail("Invalid multimodal building settings");
                     for(std::size_t j=0;j<slots;++j)
                     {
                         ResourceStock stock;

@@ -108,6 +108,8 @@ namespace ts
         std::uint64_t streamSequence = 0;
         std::uint32_t resourceId = 0;
         double cargoUnits = 0;
+        std::uint64_t citizenId=0;
+        bool shopping=false;
     };
     struct JourneyRecord
     {
@@ -292,9 +294,9 @@ namespace ts
         {
             std::ofstream out(path);
             out << std::setprecision(17);
-            out << "journey_id,source,destination,origin,stream_sequence,vehicle_type,driver_style,desired_mps,state,reason,vehicle_id,requested_s,admitted_s,finished_s,initial_route_m,queue_s,travel_s,resource_id,cargo_units\n";
+            out << "journey_id,source,destination,origin,stream_sequence,vehicle_type,driver_style,desired_mps,state,reason,vehicle_id,requested_s,admitted_s,finished_s,initial_route_m,queue_s,travel_s,resource_id,cargo_units,citizen_id,shopping\n";
             for (const auto& [id, r]: m_records)
-                out << id << ',' << r.request.source << ',' << r.request.destination << ',' << journeyOriginName(r.request.origin) << ',' << r.request.streamSequence << ',' << int(r.request.type) << ',' << int(r.request.style) << ',' << r.request.desiredSpeed << ',' << journeyStateName(r.state) << ',' << journeyBlockName(r.reason) << ',' << r.vehicle << ',' << r.request.requestedAt << ',' << r.admittedAt << ',' << r.finishedAt << ',' << r.initialRouteMetres << ',' << r.queueSeconds() << ',' << r.travelSeconds() << ',' << r.request.resourceId << ',' << r.request.cargoUnits << '\n';
+                out << id << ',' << r.request.source << ',' << r.request.destination << ',' << journeyOriginName(r.request.origin) << ',' << r.request.streamSequence << ',' << int(r.request.type) << ',' << int(r.request.style) << ',' << r.request.desiredSpeed << ',' << journeyStateName(r.state) << ',' << journeyBlockName(r.reason) << ',' << r.vehicle << ',' << r.request.requestedAt << ',' << r.admittedAt << ',' << r.finishedAt << ',' << r.initialRouteMetres << ',' << r.queueSeconds() << ',' << r.travelSeconds() << ',' << r.request.resourceId << ',' << r.request.cargoUnits << ',' << r.request.citizenId << ',' << r.request.shopping << '\n';
             out.close();
             return bool(out);
         }

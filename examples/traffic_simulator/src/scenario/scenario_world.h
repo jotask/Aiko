@@ -30,8 +30,8 @@ namespace ts
         Roundabout,
         City,
         CityServices,
-        MultilaneRoundabout, CityEconomy };
-    inline constexpr const char* ScenarioNames[] = {"Empty sandbox", "IDM following", "MOBIL overtaking", "Uncontrolled intersection", "Priority and yield", "All-way STOP", "Traffic lights", "Merge laboratory", "Roundabout laboratory", "City stress test", "City services laboratory", "Multilane roundabout laboratory", "City economy laboratory"};
+        MultilaneRoundabout, CityEconomy, MultimodalCity };
+    inline constexpr const char* ScenarioNames[] = {"Empty sandbox", "IDM following", "MOBIL overtaking", "Uncontrolled intersection", "Priority and yield", "All-way STOP", "Traffic lights", "Merge laboratory", "Roundabout laboratory", "City stress test", "City services laboratory", "Multilane roundabout laboratory", "City economy laboratory", "Multimodal city laboratory"};
 
     // A staged world: failed preset generation or loading cannot destroy the live world.
     using ScenarioWorld = SimulationWorld;
@@ -47,7 +47,7 @@ namespace ts
             w.rebuild();
             return true;
         }
-        if(preset==ScenarioPreset::CityEconomy)
+        if(preset==ScenarioPreset::CityEconomy||preset==ScenarioPreset::MultimodalCity)
         {
             // Directed city block: every building has a legal outbound and
             // return path without requiring an artificial U-turn.
@@ -65,6 +65,23 @@ namespace ts
             for(const auto& site:sites)
                 if(!w.demand.addBuilding(site.kind,{roads[site.road],LaneDirection::Forward,0},site.fraction,w.lanes))
                 {error="City building placement rejected";return false;}
+            if(preset==ScenarioPreset::MultimodalCity)
+            {
+                if(!w.demand.addBuilding(BuildingKind::Parking,{roads[3],LaneDirection::Forward,0},.65f,w.lanes))
+                {error="City parking placement rejected";return false;}
+                auto& city=w.demand.city();
+                for(const auto& [id,b]:city.buildings())
+                {
+                    auto draft=b;
+                    if(b.kind==BuildingKind::Residential){draft.carOwnership=80;draft.walkingDistance=115;draft.shoppingInterval=70;draft.shoppingSeconds=20;}
+                    if(b.kind==BuildingKind::Extractor||b.kind==BuildingKind::Factory)draft.jobs=0;
+                    if(b.kind==BuildingKind::Warehouse)draft.jobs=2;
+                    if(b.kind==BuildingKind::Commercial)draft.jobs=2;
+                    if(b.kind==BuildingKind::Office){draft.jobs=10;draft.preferPublicParking=true;draft.parkingCapacity=0;draft.parkingWalkLimit=120;}
+                    if(b.kind==BuildingKind::Parking)draft.parkingCapacity=12;
+                    if(!city.configure(std::move(draft),w.lanes)){error="Multimodal building configuration rejected";return false;}
+                }
+            }
             LaneGraph graph;graph.rebuild(w.lanes);
             for(const auto& [id,a]:w.demand.city().buildings())
                 for(const auto& [other,b]:w.demand.city().buildings())

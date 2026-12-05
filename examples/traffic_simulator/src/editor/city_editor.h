@@ -68,6 +68,22 @@ namespace ts
                     ImGui::TextWrapped("#%llu %s -> %s | %.1f %s | %s",static_cast<unsigned long long>(journey),a?a->name.c_str():"Missing",b?b->name.c_str():"Missing",j.units,city.resourceName(j.resource),r?journeyStateName(r->state):"Missing journey");
                 }
             }
+            if(ImGui::CollapsingHeader("Citizens and walking",ImGuiTreeNodeFlags_DefaultOpen))
+            {
+                const auto& cm=city.citizenMetrics();
+                ImGui::Text("Citizens: %zu | Walking: %zu",city.citizens().size(),city.walkingCount());
+                ImGui::Text("Walks completed: %llu | Cancelled: %llu",static_cast<unsigned long long>(cm.walkArrived),static_cast<unsigned long long>(cm.walkCancelled));
+                ImGui::Text("Shopping visits: %llu | Stranded: %llu",static_cast<unsigned long long>(cm.shoppingVisits),static_cast<unsigned long long>(cm.stranded));
+                ImGui::Checkbox("Show sidewalks",&m_showSidewalks);
+                ImGui::Checkbox("Show pedestrian agents",&m_showWalkers);
+                if(ImGui::Button("Export walking journeys"))m_status=city.exportWalkCsv("traffic_walking.csv")?"Walking CSV exported":"Walking CSV export failed";
+                unsigned shown=0;
+                for(const auto& [id,c]:city.citizens())
+                {
+                    if(shown++>=100){ImGui::TextDisabled("First 100 citizens");break;}
+                    ImGui::Text("#%llu %s | home %llu | car %llu",static_cast<unsigned long long>(id),citizenActivityName(c.activity),static_cast<unsigned long long>(c.home),static_cast<unsigned long long>(c.carLocation));
+                }
+            }
             const auto* chosen=city.find(m_selected);
             if(!chosen&&!city.buildings().empty()){m_selected=city.buildings().begin()->first;chosen=city.find(m_selected);}
             if(ImGui::BeginCombo("Building",chosen?chosen->name.c_str():"None"))
@@ -95,6 +111,19 @@ namespace ts
                 changed|=ImGui::SliderFloat("Setback",&draft.setback,1,20,"%.1f m");
                 if(ImGui::Button(m_relocate?"Cancel relocation":"Relocate access"))m_relocate=!m_relocate;
                 if(m_relocate)ImGui::TextWrapped("Use Place building and click the new road position.");
+                ImGui::SeparatorText("Citizen mobility");
+                int ownership=static_cast<int>(draft.carOwnership),parking=static_cast<int>(draft.parkingCapacity),visitors=static_cast<int>(draft.visitorCapacity);
+                if(ImGui::SliderInt("Car ownership % (restart)",&ownership,0,100)){draft.carOwnership=static_cast<unsigned>(ownership);changed=true;}
+                if(ImGui::SliderInt("Parking spaces",&parking,0,1000)){draft.parkingCapacity=static_cast<unsigned>(parking);changed=true;}
+                if(ImGui::SliderInt("Visitor capacity",&visitors,0,1000)){draft.visitorCapacity=static_cast<unsigned>(visitors);changed=true;}
+                changed|=ImGui::InputDouble("Maximum direct walk (m)",&draft.walkingDistance,10,50,"%.0f");
+                changed|=ImGui::InputDouble("Shopping interval (0 = off)",&draft.shoppingInterval,10,60,"%.0f s");
+                changed|=ImGui::InputDouble("Shopping duration (s)",&draft.shoppingSeconds,5,30,"%.0f");
+                changed|=ImGui::InputDouble("Simulated day length (0 = continuous)",&draft.daySeconds,60,600,"%.0f s");
+                changed|=ImGui::InputDouble("First departure hour (restart)",&draft.departureHour,.25,1,"%.2f");
+                changed|=ImGui::Checkbox("Prefer public parking",&draft.preferPublicParking);
+                changed|=ImGui::InputDouble("Parking walk limit (m)",&draft.parkingWalkLimit,10,50,"%.0f");
+                ImGui::Text("Parking reserved: %zu / %u | Shoppers: %zu",city.parkingReserved(id),draft.parkingCapacity,city.shoppingReserved(id));
                 ImGui::SeparatorText("Population and jobs");
                 int pop=static_cast<int>(draft.population),jobs=static_cast<int>(draft.jobs);
                 if(ImGui::SliderInt("Residents",&pop,0,1000)){draft.population=static_cast<unsigned>(pop);changed=true;}
@@ -147,7 +176,23 @@ namespace ts
         }
         template<class Context> void render(Context& ctx,const LaneNetwork& network,const TrafficDemandSystem& demand) const
         {
-            for(const auto& [id,b]:demand.city().buildings())
+            const auto& city=demand.city();
+            const auto& vertices=city.pedestrianNetwork().vertices();
+            if(m_showSidewalks&&!city.buildings().empty())
+                for(std::size_t i=0;i<vertices.size();++i)
+                    for(const auto& edge:vertices[i].edges)if(edge.to>i)
+                    {
+                        const auto a=vertices[i].point,b=vertices[edge.to].point;
+                        const aiko::Color color=edge.gate==InvalidNodeId?aiko::Color{.75f,.8f,.78f,1}:aiko::Color{.9f,.83f,.45f,1};
+                        ctx.drawLine({a.x,a.y,.66f},{b.x,b.y,.66f},color);
+                    }
+            if(m_showWalkers)for(const auto& w:city.workers())if(w.walk)
+            {
+                const auto p=w.walk->position;
+                const aiko::Color color=w.walk->crossing?aiko::Color{.3f,1,.4f,1}:w.walk->gate()!=InvalidNodeId?aiko::Color{1,.75f,.2f,1}:aiko::Color{.25f,.85f,1,1};
+                ctx.drawCircle({p.x,p.y,.85f},{.32f},12,color);
+            }
+            for(const auto& [id,b]:city.buildings())
             {
                 const auto p=buildingFootprint(b,network);if(!p)continue;
                 const auto a=p->center-p->tangent*(b.width*.5f)-p->outward*(b.depth*.5f),q=p->center+p->tangent*(b.width*.5f)-p->outward*(b.depth*.5f);
@@ -173,6 +218,7 @@ namespace ts
         BuildingId m_selected=0;
         int m_kind=0;
         bool m_relocate=false;
+        bool m_showSidewalks=true,m_showWalkers=true;
         char m_resourceName[65]{};
         std::string m_status;
     };

@@ -62,6 +62,8 @@ namespace ts
             for (auto& r: m_receivers)
                 remapEndpointAfterSplit(r.endpoint, previous, network, splits);
             m_city.remapAccess([&](auto& access){remapEndpointAfterSplit(access,previous,network,splits);});
+            m_city.rebuildPedestrians(network,m_time);
+            vehicles.setCitizenCrossingDemand({});
             m_graph.rebuild(network);
             m_router.clear();
             m_rerouteElapsed = 0;
@@ -190,7 +192,7 @@ namespace ts
                         m_journeys.cancel(id, m_time, JourneyBlock::Removed);
                 }
             m_journeys.compact();
-            m_city.update(dt,m_time,m_journeys,network,m_graph);
+            m_city.update(dt,m_time,m_journeys,network,m_graph,vehicles,m_runSeed);
             // Exogenous arrivals are generated BEFORE capacity/admission checks.
             // The keyed draw has no shared mutable RNG state.
             for (std::size_t stream = 0; stream < m_spawners.size(); ++stream)

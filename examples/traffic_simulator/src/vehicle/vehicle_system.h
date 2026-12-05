@@ -20,6 +20,7 @@
 #include "road_continuation_model.h"
 #include "traffic_flow_policy.h"
 #include "vehicle.h"
+#include "pedestrian/pedestrian_network.h"
 #include "vehicle_dynamics.h"
 
 #include <algorithm>
@@ -74,9 +75,8 @@ namespace ts
             const auto it = m_diagnostics.find(id);
             return it == m_diagnostics.end() ? nullptr : &it->second;
         }
-        void restartScenarioTraffic()
-        {
-            clear();
+        void restartScenarioTraffic() { clear();
+            m_citizenGates.clear();
             m_cancelled          = 0;
             m_nextId             = 1;
             m_laneChangesStarted = m_laneChangesCompleted = 0;
@@ -161,10 +161,27 @@ namespace ts
             i->second.request();
             return true;
         }
+        void setCitizenCrossingDemand(const std::map<NodeId,std::pair<unsigned,unsigned>>& demand)
+        {
+            for(auto& [node,gate]:m_citizenGates)
+            {
+                auto i=demand.find(node);const unsigned active=i==demand.end()?0:i->second.second;
+                if(gate.active&&!active){gate.open=false;gate.vehicleWindow=3;}
+                gate.active=active;gate.waiting=i==demand.end()?0:i->second.first;
+            }
+            for(const auto& [node,counts]:demand)if(!m_citizenGates.contains(node))
+            {auto& g=m_citizenGates[node];g.waiting=counts.first;g.active=counts.second;}
+            std::erase_if(m_citizenGates,[](const auto& p){return !p.second.waiting&&!p.second.active&&!p.second.open&&p.second.vehicleWindow<=0;});
+        }
+        bool citizenMayCross(NodeId node) const
+        {const auto i=m_citizenGates.find(node);return i!=m_citizenGates.end()&&i->second.open&&!i->second.active;}
+        bool citizenCrossingActive(NodeId node) const
+        {const auto i=m_citizenGates.find(node);return i!=m_citizenGates.end()&&(i->second.open||i->second.active);}
         bool pedestrianHeld(NodeId node) const
         {
             const auto* c = pedestrianCrossing(node);
-            return c && c->holdsTraffic();
+            const auto g=m_citizenGates.find(node);
+            return (c&&c->holdsTraffic())||(g!=m_citizenGates.end()&&g->second.held());
         }
         const DrivingPolicy& drivingPolicy() const
         {
@@ -286,7 +303,7 @@ namespace ts
         }
         bool isFreeContinuation(NodeId node) const
         {
-            if (!m_roadContinuations.contains(node) || signalEnabled(node) || m_crossings.contains(node))
+            if (!m_roadContinuations.contains(node) || signalEnabled(node) || m_crossings.contains(node) || m_citizenGates.contains(node))
                 return false;
             const auto hasControl = [node](const auto& controls) { return std::any_of(controls.begin(), controls.end(), [node](const auto& entry) { return std::get<0>(entry.first) == node; }); };
             return !hasControl(m_approachSigns);
@@ -566,6 +583,7 @@ namespace ts
         void networkChanged(const LaneNetwork& previous, const LaneNetwork& next, const LaneGraph& graph, ReceiverLookup&& receiverLookup)
         {
             m_laneChangeGraph = graph;
+            m_citizenGates.clear();
             m_lastMergeFrom.clear();
             std::erase_if(m_crossings, [&](const auto& entry) { return std::none_of(next.connections().begin(), next.connections().end(), [&](const auto& link) { return link.nodeId == entry.first; }); });
             m_diagnostics.clear();
@@ -824,7 +842,7 @@ namespace ts
         template<class Arrival>
         void update(float dt, const LaneNetwork& network, Arrival&& arrival)
         {
-            if (!std::isfinite(dt) || dt <= 0.0f || (m_vehicles.empty() && m_signals.empty() && m_crossings.empty()))
+            if (!std::isfinite(dt) || dt <= 0.0f || (m_vehicles.empty() && m_signals.empty() && m_crossings.empty() && m_citizenGates.empty()))
                 return;
             // Fixed upper bound on the integration interval, including time scaling.
             dt               = std::min(dt, 0.5f);
@@ -1397,7 +1415,7 @@ namespace ts
             // This is a forecast only; it can never authorize a conflicting entry.
             // Crossing requests drain the junction before a WALK batch starts.
             // A revocable speculative grant does not count as occupancy.
-            if (!m_crossings.empty())
+            if (!m_crossings.empty() || !m_citizenGates.empty())
             {
                 for (const auto& v: m_vehicles)
                 {
@@ -1409,7 +1427,7 @@ namespace ts
                                      if (isFreeContinuation(link.nodeId) || hasGrant(result, link.nodeId, link.id, v.id))
                                          return true;
                                      const auto it = m_crossings.find(link.nodeId);
-                                     if (it != m_crossings.end() && !it->second.walking && hasGrant(m_reservations, link.nodeId, link.id, v.id))
+                                     if (((it != m_crossings.end() && !it->second.walking) || m_citizenGates.contains(link.nodeId)) && !citizenCrossingActive(link.nodeId) && !(it!=m_crossings.end()&&it->second.walking) && hasGrant(m_reservations, link.nodeId, link.id, v.id))
                                      {
                                          const float stop  = std::max(0.0f, distance - v.length * .5f - StopLineMargin);
                                          const auto yellow = m_yellowCommitments.find(v.id);
@@ -1422,8 +1440,13 @@ namespace ts
                 for (auto& [node, c]: m_crossings)
                 {
                     const auto i = result.find(node);
-                    c.tick(dt, i != result.end() && !i->second.empty());
+                    c.tick(dt, (i != result.end() && !i->second.empty())||citizenCrossingActive(node));
                 }
+            }
+            for(auto& [node,g]:m_citizenGates)
+            {
+                const auto i=result.find(node);const auto* legacy=pedestrianCrossing(node);
+                g.tick(dt,i!=result.end()&&!i->second.empty(),legacy&&legacy->walking);
             }
             struct Intent
             {
@@ -2070,6 +2093,7 @@ namespace ts
         DrivingPolicy m_drivingPolicy{};
         RoundaboutRegistry m_roundabouts;
         std::map<NodeId, PedestrianCrossing> m_crossings;
+        std::map<NodeId, PedestrianGate> m_citizenGates;
         std::map<std::tuple<NodeId, SegmentId, LaneDirection, unsigned>, LaneId> m_lastMergeFrom;
         std::uint64_t m_strategicLaneChanges = 0, m_congestionReroutes = 0;
         std::size_t m_rerouteCursor = 0;
