@@ -1,5 +1,6 @@
 #pragma once
 
+#include "city_settings_editor.h"
 #include "demand/traffic_demand_system.h"
 #include "road_editor.h"
 #include "simulation/simulation_clock.h"
@@ -99,7 +100,31 @@ namespace ts
                 for (const auto& s: demand.spawners())
                     marker(s.endpoint, true, false);
                 for (const auto& r: demand.receivers())
+                {
                     marker(r.endpoint, false, false);
+                    if (!r.facility.configured())
+                        continue;
+                    const auto* lane = network.getLane(r.endpoint.lane);
+                    if (!lane)
+                        continue;
+                    const auto p = LaneSampler::sample(lane->samples, r.endpoint.fraction * lane->length);
+                    if (!p)
+                        continue;
+                    const auto t = p->tangent;
+                    const aiko::vec2 n{-t.y, t.x};
+                    const auto center = p->position - n * (lane->width * .5f + 6.0f);
+                    const auto a = center - t * 4.0f - n * 3.0f, b = center + t * 4.0f - n * 3.0f;
+                    const auto c = center + t * 4.0f + n * 3.0f, d = center - t * 4.0f + n * 3.0f;
+                    const aiko::Color color = r.facility.kind == FacilityKind::Residential ? aiko::Color{.3f, .8f, .45f, 1} : r.facility.kind == FacilityKind::Commercial ? aiko::Color{.3f, .65f, .95f, 1} : r.facility.kind == FacilityKind::Industrial ? aiko::Color{.95f, .6f, .2f, 1} : aiko::Color{.8f, .5f, .95f, 1};
+                    constexpr float z       = .62f;
+                    ctx.drawLine({a.x, a.y, z}, {b.x, b.y, z}, color);
+                    ctx.drawLine({b.x, b.y, z}, {c.x, c.y, z}, color);
+                    ctx.drawLine({c.x, c.y, z}, {d.x, d.y, z}, color);
+                    ctx.drawLine({d.x, d.y, z}, {a.x, a.y, z}, color);
+                    const float fill = std::min(1.0f, float(r.facility.parked.size()) / r.facility.capacity);
+                    const auto tip   = a + (b - a) * fill;
+                    ctx.drawLine({a.x, a.y, z + .01f}, {tip.x, tip.y, z + .01f}, white);
+                }
             }
             if (m_hover && (mode == RoadEditorMode::PlaceSpawner || mode == RoadEditorMode::PlaceReceiver))
                 marker(*m_hover, mode == RoadEditorMode::PlaceSpawner, true);
@@ -132,8 +157,7 @@ namespace ts
                         const auto state = vehicles.signalState(lane.endNodeId, lane);
                         // A mixed approach has no single signal aspect. Cyan identifies movement-based control;
                         // exact red/yellow/green paths appear when the junction is selected.
-                        color=vehicles.movementSignalProgram(lane.endNodeId)?aiko::Color{.25f,.8f,1.0f,1.0f}:
-                            state.aspect==JunctionSignal::Green?green:state.aspect==JunctionSignal::Yellow?yellow:red;
+                        color = vehicles.movementSignalProgram(lane.endNodeId) ? aiko::Color{.25f, .8f, 1.0f, 1.0f} : state.aspect == JunctionSignal::Green ? green : state.aspect == JunctionSignal::Yellow ? yellow : red;
                     }
                     // A priority approach has no mandatory stop line. Draw a diamond instead.
                     if (light || sign != JunctionSign::None)
@@ -202,9 +226,18 @@ namespace ts
                         ImGui::SliderFloat("Position", &s.endpoint.fraction, 0.0f, 1.0f, "%.2f");
                         ImGui::SliderFloat("Interval (s)", &s.interval, 0.2f, 60.0f);
                         ImGui::SliderFloat("Desired speed (km/h)", &s.speedKmh, 5.0f, 130.0f, "%.2f");
+                        if (ImGui::Checkbox("Freight schedule", &s.freightOnly) && s.freightOnly)
+                        {
+                            s.vehicleType = VehicleType::LightTruck;
+                            s.destination = 0;
+                        }
+                        if (s.freightOnly)
+                            ImGui::TextWrapped("Commercial / industrial receivers only. Spawn interval controls deliveries.");
                         int type = static_cast<int>(s.vehicleType);
                         if (ImGui::Combo("Vehicle type", &type, "Car\0Van\0Light truck\0"))
                             s.vehicleType = static_cast<VehicleType>(type);
+                        if (s.freightOnly && s.vehicleType == VehicleType::Car)
+                            s.vehicleType = VehicleType::LightTruck;
                         int style = static_cast<int>(s.driverStyle);
                         if (ImGui::Combo("Driver style", &style, "Cautious\0Normal\0Assertive\0"))
                             s.driverStyle = static_cast<DriverStyle>(style);
@@ -250,6 +283,7 @@ namespace ts
                         if (changed)
                             vehicles.cancelForReceiver(r.endpoint.id); // only affected trips
                         ImGui::Text("Received: %llu", static_cast<unsigned long long>(r.received));
+                        CitySettingsEditor::facility(r, vehicles);
                         remove = ImGui::Button("Remove");
                         ImGui::TreePop();
                     }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "city/city_traffic_models.h"
+#include "city/roundabout_topology.h"
 #include "diagnostics/vehicle_diagnostics.h"
 #include "driving_speed.h"
 #include "intelligent_driver_model.h"
@@ -8,8 +10,9 @@
 #include "junction_flow_model.h"
 #include "junction_right_of_way.h"
 #include "junction_traffic_rules.h"
-#include "movement_signal_program.h"
 #include "mobil_model.h"
+#include "movement_signal_program.h"
+#include "navigation/congestion_router.h"
 #include "navigation/lane_sampler.h"
 #include "navigation/network_edit_reconciliation.h"
 #include "road_continuation_model.h"
@@ -22,6 +25,7 @@
 #include <map>
 #include <optional>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -73,19 +77,166 @@ namespace ts
             m_cancelled          = 0;
             m_nextId             = 1;
             m_laneChangesStarted = m_laneChangesCompleted = 0;
-            m_testLaneChange                              = false;
-            m_lastTestAccepted                            = false;
-            m_maxConcurrentJunctionGrants                 = 0;
-            m_priorityTick                                = 0;
+            m_strategicLaneChanges = m_congestionReroutes = 0;
+            m_rerouteCursor                               = 0;
+            m_lastMergeFrom.clear();
+            for (auto& [node, c]: m_crossings)
+            {
+                (void) node;
+                c.restart();
+            }
+            m_testLaneChange              = false;
+            m_lastTestAccepted            = false;
+            m_maxConcurrentJunctionGrants = 0;
+            m_priorityTick                = 0;
             for (auto& [node, controller]: m_signals)
             {
-                (void) node; controller.elapsed=0;
-                controller.transitionRed=controller.program&&!controller.program->phases.empty()?std::max(2.0f,controller.program->phases.front().allRed):0.0f;
+                (void) node;
+                controller.elapsed = 0;
+                controller.effectiveProgram.reset();
+                controller.transitionRed = controller.program && !controller.program->phases.empty() ? std::max(2.0f, controller.program->phases.front().allRed) : 0.0f;
+            }
+        }
+        const TrafficCalibration& calibration() const
+        {
+            return m_calibration;
+        }
+        bool setCalibration(const TrafficCalibration& value)
+        {
+            if (!TrafficCalibration::valid(value))
+                return false;
+            m_calibration = value;
+            for (auto& v: m_vehicles)
+                v.driver = m_calibration.apply(vehicleProperties(v.type, v.style).driver);
+            return true;
+        }
+        VehicleProperties calibratedProperties(VehicleType type, DriverStyle style) const
+        {
+            auto p   = vehicleProperties(type, style);
+            p.driver = m_calibration.apply(p.driver);
+            return p;
+        }
+        std::uint64_t strategicLaneChanges() const
+        {
+            return m_strategicLaneChanges;
+        }
+        std::uint64_t congestionReroutes() const
+        {
+            return m_congestionReroutes;
+        }
+        const std::map<NodeId, PedestrianCrossing>& pedestrianCrossings() const
+        {
+            return m_crossings;
+        }
+        const PedestrianCrossing* pedestrianCrossing(NodeId node) const
+        {
+            const auto i = m_crossings.find(node);
+            return i == m_crossings.end() ? nullptr : &i->second;
+        }
+        bool setPedestrianCrossing(NodeId node, bool enabled, const LaneNetwork& network, float interval = 12, float duration = 8)
+        {
+            if (!enabled)
+            {
+                const auto i = m_crossings.find(node);
+                if (i != m_crossings.end() && i->second.walking)
+                    return false;
+                m_crossings.erase(node);
+                return true;
+            }
+            if (!PedestrianCrossing::valid(interval, duration) || std::none_of(network.connections().begin(), network.connections().end(), [&](const auto& c) { return c.nodeId == node; }))
+                return false;
+            auto& c           = m_crossings[node];
+            c.arrivalInterval = interval;
+            c.walkingSeconds  = duration;
+            return true;
+        }
+        bool requestPedestrianCrossing(NodeId node)
+        {
+            auto i = m_crossings.find(node);
+            if (i == m_crossings.end())
+                return false;
+            i->second.request();
+            return true;
+        }
+        bool pedestrianHeld(NodeId node) const
+        {
+            const auto* c = pedestrianCrossing(node);
+            return c && c->holdsTraffic();
+        }
+        bool configureRoundabout(NodeId node, const LaneNetwork& network)
+        {
+            const auto ring = RoundaboutTopology::find(network, node, [&](NodeId n, const LaneConnectionId& id) { return m_conflictMatrix.validMovement(n, id); });
+            if (ring.empty())
+                return false;
+            // Validate the entire loop before changing any control. Do not
+            // silently replace manually installed STOP signs or signals.
+            for (const auto& id: ring)
+            {
+                const auto* l = network.getLane(id);
+                if (!l || signalEnabled(l->endNodeId))
+                    return false;
+                for (const auto& incoming: network.lanes())
+                    if (incoming.endNodeId == l->endNodeId && approachSign(l->endNodeId, incoming.id) == JunctionSign::Stop)
+                        return false;
+            }
+            for (const auto& id: ring)
+            {
+                const auto* l = network.getLane(id);
+                for (const auto& incoming: network.lanes())
+                    if (incoming.endNodeId == l->endNodeId)
+                    {
+                        const bool circulating = incoming.id == id;
+                        setApproachPriority(l->endNodeId, incoming.id, circulating ? ApproachPriority::Priority : ApproachPriority::Yield);
+                        setApproachSign(l->endNodeId, incoming.id, circulating ? JunctionSign::None : JunctionSign::Yield);
+                    }
+            }
+            return true;
+        }
+        // Bounded, hysteretic live rerouting. A route replacement cannot move
+        // the vehicle centre or invalidate a committed/rear-clearance grant.
+        void rerouteCongestion(const CongestionRouter& router, const LaneNetwork& network)
+        {
+            if (m_vehicles.empty())
+                return;
+            const auto budget = std::min<std::size_t>(16, m_vehicles.size());
+            for (std::size_t i = 0; i < budget; ++i)
+            {
+                auto& v = m_vehicles[m_rerouteCursor++ % m_vehicles.size()];
+                if (v.laneChange || v.part != VehiclePathPart::Lane || v.laneIndex + 1 >= v.trip.route.lanes.size())
+                    continue;
+                const auto* lane = network.getLane(v.trip.route.lanes[v.laneIndex]);
+                const auto* dest = network.getLane(v.trip.route.lanes.back());
+                if (!lane || !dest || dest->length <= 0 || v.distance < v.length + 2 || lane->length - v.distance < 35)
+                    continue;
+                bool reserved = false;
+                for (const auto& [node, grants]: m_reservations)
+                {
+                    (void) node;
+                    if (std::any_of(grants.begin(), grants.end(), [&](const auto& g) { return g.vehicle == v.id; }))
+                    {
+                        reserved = true;
+                        break;
+                    }
+                }
+                if (reserved)
+                    continue;
+                const TrafficEndpoint from{0, lane->id, v.distance / lane->length, true};
+                const TrafficEndpoint to{v.receiver, dest->id, v.trip.endDistance / dest->length, true};
+                auto next = router.find(m_laneChangeGraph, network, from, to);
+                if (!next || next->route.connections.empty())
+                    continue;
+                const double current     = router.estimate(network, v.trip, v.laneIndex, v.distance);
+                const double alternative = router.estimate(network, *next, 0, v.distance);
+                if (!std::isfinite(current) || !std::isfinite(alternative) || current - alternative < std::max(5.0, current * .15))
+                    continue;
+                v.trip      = std::move(*next);
+                v.laneIndex = 0;
+                ++m_congestionReroutes;
             }
         }
         bool isFreeContinuation(NodeId node) const
         {
-            if (!m_roadContinuations.contains(node) || signalEnabled(node))
+            if (!m_roadContinuations.contains(node) || signalEnabled(node) || m_crossings.contains(node))
                 return false;
             const auto hasControl = [node](const auto& controls) { return std::any_of(controls.begin(), controls.end(), [node](const auto& entry) { return std::get<0>(entry.first) == node; }); };
             return !hasControl(m_approachSigns);
@@ -148,8 +299,9 @@ namespace ts
         {
             if (auto it = m_signals.find(node); it != m_signals.end() && JunctionTrafficRules::valid(plan))
             {
-                it->second.plan    = plan;
-                if(!it->second.program) it->second.elapsed=std::fmod(it->second.elapsed,JunctionTrafficRules::cycleLength(plan));
+                it->second.plan = plan;
+                if (!it->second.program)
+                    it->second.elapsed = std::fmod(it->second.elapsed, JunctionTrafficRules::cycleLength(plan));
             }
         }
         int signalGroup(NodeId node, const Lane& lane) const
@@ -169,69 +321,95 @@ namespace ts
         }
         JunctionSignalState signalState(NodeId node, const Lane& lane) const
         {
+            if (pedestrianHeld(node))
+                return {JunctionSignal::Red, JunctionTrafficRules::Unknown, JunctionTrafficRules::Unknown};
             const auto it = m_signals.find(node);
             if (it == m_signals.end())
                 return {JunctionSignal::Green, JunctionTrafficRules::Unknown, 0.0f};
             // This overload is legacy approach state only. Custom phases must query an exact movement.
-            if(it->second.program) return {JunctionSignal::Red,JunctionTrafficRules::Unknown,JunctionTrafficRules::Unknown};
-            if(it->second.transitionRed>0)
+            if (it->second.program)
+                return {JunctionSignal::Red, JunctionTrafficRules::Unknown, JunctionTrafficRules::Unknown};
+            if (it->second.transitionRed > 0)
             {
-                const auto next=JunctionTrafficRules::signal(it->second.plan,0,signalGroup(node,lane));
-                return {JunctionSignal::Red,it->second.transitionRed+next.untilGreen,it->second.transitionRed+next.untilGreen};
+                const auto next = JunctionTrafficRules::signal(it->second.plan, 0, signalGroup(node, lane));
+                return {JunctionSignal::Red, it->second.transitionRed + next.untilGreen, it->second.transitionRed + next.untilGreen};
             }
-            return JunctionTrafficRules::signal(it->second.plan,it->second.elapsed,signalGroup(node,lane));
+            return JunctionTrafficRules::signal(it->second.plan, it->second.elapsed, signalGroup(node, lane));
         }
         const MovementSignalProgram* movementSignalProgram(NodeId node) const
         {
-            const auto it=m_signals.find(node);
-            return it==m_signals.end()||!it->second.program?nullptr:&*it->second.program;
+            const auto it = m_signals.find(node);
+            return it == m_signals.end() || !it->second.program ? nullptr : &*it->second.program;
         }
         bool movementSignalProgramValid(NodeId node) const
         {
-            const auto it=m_signals.find(node);
-            return it!=m_signals.end()&&it->second.program&&it->second.programValid;
+            const auto it = m_signals.find(node);
+            return it != m_signals.end() && it->second.program && it->second.programValid;
         }
-        std::string validateSignalProgram(NodeId node,const MovementSignalProgram& p,const LaneNetwork& network) const
-        { return MovementSignalModel::validate(p,node,network,m_conflictMatrix); }
-        MovementSignalProgram automaticSignalProgram(NodeId node,const LaneNetwork& network) const
-        { return MovementSignalModel::automatic(node,network,m_conflictMatrix); }
-        bool setMovementSignalProgram(NodeId node,const MovementSignalProgram& p,const LaneNetwork& network)
+        std::string validateSignalProgram(NodeId node, const MovementSignalProgram& p, const LaneNetwork& network) const
         {
-            if(!validateSignalProgram(node,p,network).empty()) return false;
-            auto& controller=m_signals[node];
-            if(controller.program&&*controller.program==p&&controller.programValid) return true;
-            controller.program=p;controller.programValid=true;controller.elapsed=0;
-            controller.transitionRed=std::max(2.0f,p.phases.front().allRed);
+            return MovementSignalModel::validate(p, node, network, m_conflictMatrix);
+        }
+        MovementSignalProgram automaticSignalProgram(NodeId node, const LaneNetwork& network) const
+        {
+            return MovementSignalModel::automatic(node, network, m_conflictMatrix);
+        }
+        bool setMovementSignalProgram(NodeId node, const MovementSignalProgram& p, const LaneNetwork& network)
+        {
+            if (!validateSignalProgram(node, p, network).empty())
+                return false;
+            auto& controller = m_signals[node];
+            if (controller.program && *controller.program == p && controller.programValid)
+                return true;
+            controller.program = p;
+            controller.effectiveProgram.reset();
+            controller.programValid  = true;
+            controller.elapsed       = 0;
+            controller.transitionRed = std::max(2.0f, p.phases.front().allRed);
             return true;
         }
         void clearMovementSignalProgram(NodeId node)
         {
-            const auto it=m_signals.find(node);
-            if(it==m_signals.end()||!it->second.program) return;
-            auto& c=it->second;c.program.reset();c.programValid=false;c.elapsed=0;
-            c.transitionRed=std::max(2.0f,c.plan.allRed);
+            const auto it = m_signals.find(node);
+            if (it == m_signals.end() || !it->second.program)
+                return;
+            auto& c = it->second;
+            c.program.reset();
+            c.effectiveProgram.reset();
+            c.programValid  = false;
+            c.elapsed       = 0;
+            c.transitionRed = std::max(2.0f, c.plan.allRed);
         }
         MovementSignalPosition movementSignalPosition(NodeId node) const
         {
-            const auto it=m_signals.find(node);
-            if(it==m_signals.end()||!it->second.program||!it->second.programValid) return {};
-            const auto& c=it->second;
-            if(c.transitionRed>0) return {0,JunctionSignal::Red,c.transitionRed};
-            return MovementSignalModel::position(*c.program,c.elapsed);
+            const auto it = m_signals.find(node);
+            if (it == m_signals.end() || !it->second.program || !it->second.programValid)
+                return {};
+            const auto& c = it->second;
+            if (pedestrianHeld(node))
+                return {0, JunctionSignal::Red, 0};
+            if (c.transitionRed > 0)
+                return {0, JunctionSignal::Red, c.transitionRed};
+            return MovementSignalModel::position(c.effectiveProgram ? *c.effectiveProgram : *c.program, c.elapsed);
         }
-        JunctionSignalState signalState(NodeId node,const Lane& lane,const LaneConnectionId& movement) const
+        JunctionSignalState signalState(NodeId node, const Lane& lane, const LaneConnectionId& movement) const
         {
-            const auto it=m_signals.find(node);
-            if(it==m_signals.end()) return {JunctionSignal::Green,JunctionTrafficRules::Unknown,0};
-            const auto& c=it->second;
-            if(!c.program) return signalState(node,lane);
-            if(!c.programValid) return {JunctionSignal::Red,JunctionTrafficRules::Unknown,JunctionTrafficRules::Unknown};
-            if(c.transitionRed>0)
+            if (pedestrianHeld(node))
+                return {JunctionSignal::Red, JunctionTrafficRules::Unknown, JunctionTrafficRules::Unknown};
+            const auto it = m_signals.find(node);
+            if (it == m_signals.end())
+                return {JunctionSignal::Green, JunctionTrafficRules::Unknown, 0};
+            const auto& c = it->second;
+            if (!c.program)
+                return signalState(node, lane);
+            if (!c.programValid)
+                return {JunctionSignal::Red, JunctionTrafficRules::Unknown, JunctionTrafficRules::Unknown};
+            if (c.transitionRed > 0)
             {
-                const auto next=MovementSignalModel::signal(*c.program,0,movement);
-                return {JunctionSignal::Red,c.transitionRed+next.untilGreen,c.transitionRed+next.untilGreen};
+                const auto next = MovementSignalModel::signal(c.effectiveProgram ? *c.effectiveProgram : *c.program, 0, movement);
+                return {JunctionSignal::Red, c.transitionRed + next.untilGreen, c.transitionRed + next.untilGreen};
             }
-            return MovementSignalModel::signal(*c.program,c.elapsed,movement);
+            return MovementSignalModel::signal(c.effectiveProgram ? *c.effectiveProgram : *c.program, c.elapsed, movement);
         }
         void resetTrafficControls()
         {
@@ -337,6 +515,8 @@ namespace ts
         void networkChanged(const LaneNetwork& previous, const LaneNetwork& next, const LaneGraph& graph, ReceiverLookup&& receiverLookup)
         {
             m_laneChangeGraph = graph;
+            m_lastMergeFrom.clear();
+            std::erase_if(m_crossings, [&](const auto& entry) { return std::none_of(next.connections().begin(), next.connections().end(), [&](const auto& link) { return link.nodeId == entry.first; }); });
             m_diagnostics.clear();
             m_stopProgress.clear();
             m_yellowCommitments.clear();
@@ -355,15 +535,21 @@ namespace ts
                 maxLength    = std::max(maxLength, p.length);
                 maxWidth     = std::max(maxWidth, p.width);
             }
-            m_conflictMatrix.rebuild(next,maxLength,maxWidth,StopLineMargin);
+            m_conflictMatrix.rebuild(next, maxLength, maxWidth, StopLineMargin);
             // Topology edits cannot silently authorize a newly conflicting path.
             // An invalid custom program remains installed, but holds all red.
-            for(auto& [node,c]:m_signals) if(c.program)
-            {
-                const bool valid=validateSignalProgram(node,*c.program,next).empty();
-                if(valid&&!c.programValid) {c.elapsed=0;c.transitionRed=std::max(2.0f,c.program->phases.front().allRed);}
-                c.programValid=valid;
-            }
+            for (auto& [node, c]: m_signals)
+                if (c.program)
+                {
+                    const bool valid = validateSignalProgram(node, *c.program, next).empty();
+                    if (valid && !c.programValid)
+                    {
+                        c.elapsed = 0;
+                        c.effectiveProgram.reset();
+                        c.transitionRed = std::max(2.0f, c.program->phases.front().allRed);
+                    }
+                    c.programValid = valid;
+                }
             // Keep short intermediate lanes on controlled traversal: their
             // front/rear occupancy may span more than one node in one tick.
             m_roadContinuations.rebuild(next, m_conflictMatrix, maxLength + 4.0f);
@@ -532,7 +718,7 @@ namespace ts
 
         bool spawn(TrafficRoute trip, TrafficEndpointId source, TrafficEndpointId receiver, float desiredSpeed, const LaneNetwork& network, VehicleType type = VehicleType::Car, DriverStyle style = DriverStyle::Normal)
         {
-            const auto properties = vehicleProperties(type, style);
+            const auto properties = calibratedProperties(type, style);
             if (m_vehicles.size() >= MaxVehicles || trip.route.lanes.empty() || trip.route.connections.size() + 1 != trip.route.lanes.size() || !std::isfinite(desiredSpeed) || desiredSpeed <= 0.0f || !std::isfinite(trip.endDistance) || !canSpawn(network, trip.route.lanes.front(), trip.startDistance, properties.length, properties.driver.minimumGap))
                 return false;
             const auto* finalLane = network.getLane(trip.route.lanes.back());
@@ -575,7 +761,7 @@ namespace ts
         template<class Arrival>
         void update(float dt, const LaneNetwork& network, Arrival&& arrival)
         {
-            if (!std::isfinite(dt) || dt <= 0.0f || (m_vehicles.empty() && m_signals.empty()))
+            if (!std::isfinite(dt) || dt <= 0.0f || (m_vehicles.empty() && m_signals.empty() && m_crossings.empty()))
                 return;
             // Fixed upper bound on the integration interval, including time scaling.
             dt               = std::min(dt, 0.5f);
@@ -838,27 +1024,46 @@ namespace ts
             return bumperGap(follower, leader) >= required;
         }
 
-        std::optional<LaneChange> proposeLaneChange(const Vehicle& v, const Lane& from, const Lane& to, const LaneNetwork& network, float length) const
+        std::optional<LaneChange> proposeLaneChange(const Vehicle& v, const Lane& from, const Lane& to, const LaneNetwork& network, float length, bool& strategic) const
         {
-            if (!compatibleLaneChangeGeometry(from, to) || v.width > to.width || v.distance + length + RequestDistance + v.length * 0.5f > std::min(from.length, to.length))
+            strategic = false;
+            if (!compatibleLaneChangeGeometry(from, to) || v.width > to.width || v.distance + length + RequestDistance + v.length * .5f > std::min(from.length, to.length))
                 return std::nullopt;
-            const auto& route = v.trip.route;
-            if (v.laneIndex + 1 >= route.lanes.size())
-                return std::nullopt;
+            const auto& route       = v.trip.route;
             const auto* destination = network.getLane(route.lanes.back());
-            if (!destination || destination->length <= 0.0f)
+            if (!destination || destination->length <= 0)
                 return std::nullopt;
             const TrafficEndpoint origin{0, to.id, v.distance / to.length, true};
             const TrafficEndpoint receiver{v.receiver, destination->id, v.trip.endDistance / destination->length, true};
             auto trip = findTrafficRoute(m_laneChangeGraph, network, origin, receiver);
-            if (!trip || trip->route.lanes.size() < 2)
+            if (!trip || trip->route.lanes.empty())
                 return std::nullopt;
-            // Preserve the intended next road. No discretionary detours or
-            // mandatory turn-lane planning in this first milestone.
-            const auto next        = route.lanes[v.laneIndex + 1];
-            const auto replacement = trip->route.lanes[1];
-            if (next.segmentId != replacement.segmentId || next.direction != replacement.direction)
+            if (trip->route.lanes.size() == 1 && trip->endDistance < v.distance + length + v.length * .5f)
                 return std::nullopt;
+            double remaining = 0;
+            for (std::size_t i = v.laneIndex; i < route.lanes.size(); ++i)
+            {
+                const auto* l = network.getLane(route.lanes[i]);
+                if (!l)
+                    return std::nullopt;
+                remaining += std::max(0.0f, (i + 1 == route.lanes.size() ? v.trip.endDistance : l->length) - (i == v.laneIndex ? v.distance : 0));
+                if (i < route.connections.size())
+                {
+                    const auto* c = network.getConnection(route.connections[i]);
+                    if (!c)
+                        return std::nullopt;
+                    remaining += c->length;
+                }
+            }
+            strategic = m_calibration.mandatoryLanes && CityFlowPolicy::strategicLane(static_cast<float>(remaining), static_cast<float>(trip->route.length));
+            if (!strategic)
+            {
+                if (v.laneIndex + 1 >= route.lanes.size() || trip->route.lanes.size() < 2)
+                    return std::nullopt;
+                const auto next = route.lanes[v.laneIndex + 1], replacement = trip->route.lanes[1];
+                if (next.segmentId != replacement.segmentId || next.direction != replacement.direction)
+                    return std::nullopt;
+            }
             return LaneChange{std::move(*trip), v.distance, length};
         }
 
@@ -869,7 +1074,9 @@ namespace ts
             for (auto& v: m_vehicles)
             {
                 v.laneChangeCooldown = std::max(0.0f, v.laneChangeCooldown - dt);
-                if ((!m_mobilEnabled && (!test || testUsed)) || v.laneChange || v.part != VehiclePathPart::Lane || v.laneChangeCooldown > 0.0f || v.speed < 2.0f || v.distance < v.length * 0.5f + 5.0f)
+                if ((!m_mobilEnabled && !m_calibration.mandatoryLanes && (!test || testUsed)) || v.laneChange || v.part != VehiclePathPart::Lane || v.laneChangeCooldown > 0.0f || v.speed < 2.0f || v.distance < v.length * 0.5f + 5.0f)
+                    continue;
+                if (!m_mobilEnabled && (!test || testUsed) && (m_priorityTick + static_cast<std::uint64_t>(v.id)) % 10 != 0)
                     continue;
                 const auto* from = network.getLane(v.trip.route.lanes[v.laneIndex]);
                 if (!from)
@@ -884,8 +1091,9 @@ namespace ts
                 if (old.ahead && !sufficientClearance(ego, *old.ahead))
                     continue;
                 std::optional<LaneChange> best;
-                float bestScore   = -Infinity;
-                const bool manual = test && !testUsed;
+                bool bestStrategic = false;
+                float bestScore    = -Infinity;
+                const bool manual  = test && !testUsed;
                 for (const int side: {-1, 1})
                 {
                     if (side < 0 && from->id.index == 0)
@@ -900,7 +1108,8 @@ namespace ts
                     const auto* to = network.getLane(targetId);
                     if (!to)
                         continue;
-                    auto change = proposeLaneChange(v, *from, *to, network, length);
+                    bool strategic = false;
+                    auto change    = proposeLaneChange(v, *from, *to, network, length, strategic);
                     if (!change)
                         continue;
                     const auto target = neighbors(occupancy, to->id, v.distance, v.id);
@@ -913,9 +1122,21 @@ namespace ts
                         continue;
                     if (manual)
                     {
-                        best = std::move(change);
+                        best          = std::move(change);
+                        bestStrategic = strategic;
                         break;
                     }
+                    if (strategic)
+                    {
+                        if (!bestStrategic || change->targetTrip.route.length < best->targetTrip.route.length)
+                        {
+                            best          = std::move(change);
+                            bestStrategic = true;
+                        }
+                        continue;
+                    }
+                    if (!m_mobilEnabled || bestStrategic)
+                        continue;
                     const auto decision = MobilModel::evaluate(situation, m_mobilParameters);
                     if (decision.accepted && std::isfinite(decision.incentive) && decision.incentive > bestScore)
                     {
@@ -927,6 +1148,8 @@ namespace ts
                 {
                     v.laneChange = std::move(best);
                     ++m_laneChangesStarted;
+                    if (bestStrategic)
+                        ++m_strategicLaneChanges;
                     if (manual)
                         testUsed = true;
                     // Publish both occupied lanes before evaluating another
@@ -1127,6 +1350,36 @@ namespace ts
             // Explicit priority traffic can be visible on upstream segments,
             // not merely after its centre enters the final approach lane.
             // This is a forecast only; it can never authorize a conflicting entry.
+            // Crossing requests drain the junction before a WALK batch starts.
+            // A revocable speculative grant does not count as occupancy.
+            if (!m_crossings.empty())
+            {
+                for (const auto& v: m_vehicles)
+                {
+                    if (v.laneChange)
+                        continue;
+                    walkUpcoming(v, network, m_approachParameters.maximumRequestDistance,
+                                 [&](std::size_t, const Lane&, const LaneConnection& link, const Lane&, float distance)
+                                 {
+                                     if (isFreeContinuation(link.nodeId) || hasGrant(result, link.nodeId, link.id, v.id))
+                                         return true;
+                                     const auto it = m_crossings.find(link.nodeId);
+                                     if (it != m_crossings.end() && !it->second.walking && hasGrant(m_reservations, link.nodeId, link.id, v.id))
+                                     {
+                                         const float stop  = std::max(0.0f, distance - v.length * .5f - StopLineMargin);
+                                         const auto yellow = m_yellowCommitments.find(v.id);
+                                         if (!JunctionFlowModel::canRevoke(v.speed, stop, v.driver.comfortableBraking) || (yellow != m_yellowCommitments.end() && yellow->second == link.id))
+                                             protect(link.nodeId, link.id, v.id);
+                                     }
+                                     return false;
+                                 });
+                }
+                for (auto& [node, c]: m_crossings)
+                {
+                    const auto i = result.find(node);
+                    c.tick(dt, i != result.end() && !i->second.empty());
+                }
+            }
             struct Intent
             {
                 LaneConnectionId movement;
@@ -1159,7 +1412,7 @@ namespace ts
                                              auto input         = routeApproachInput(v, distance, network);
                                              input.desiredSpeed = std::max(input.desiredSpeed, input.speed);
                                              const float eta    = JunctionApproachModel::arrivalTime(input);
-                                             if (std::isfinite(eta) && eta <= TrafficFlowPolicy::PriorityHorizonSeconds)
+                                             if (std::isfinite(eta) && eta <= m_calibration.priorityHorizon)
                                                  priorityIntents[link.nodeId].push_back({link.id, v.id, eta});
                                          }
                                      }
@@ -1203,8 +1456,13 @@ namespace ts
                 if (!lane || !link || !next)
                     continue;
                 diagnostic.junction = JunctionDecision::BeyondRequestHorizon;
-                const auto input    = routeApproachInput(v, distance, network);
-                float eta           = JunctionApproachModel::arrivalTime(input);
+                if (pedestrianHeld(link->nodeId))
+                {
+                    diagnostic.junction = JunctionDecision::PedestrianHeld;
+                    continue;
+                }
+                const auto input = routeApproachInput(v, distance, network);
+                float eta        = JunctionApproachModel::arrivalTime(input);
                 if (!std::isfinite(eta) || eta < 0.0f)
                     eta = JunctionApproachModel::Unknown;
                 float horizon = RequestDistance;
@@ -1257,7 +1515,7 @@ namespace ts
                 }
                 if (signalled)
                 {
-                    const auto state      = signalState(link->nodeId,*lane,link->id);
+                    const auto state      = signalState(link->nodeId, *lane, link->id);
                     const bool existing   = hasGrant(m_reservations, link->nodeId, link->id, v.id);
                     const auto old        = m_yellowCommitments.find(v.id);
                     const bool committed  = existing && old != m_yellowCommitments.end() && old->second == link->id;
@@ -1325,9 +1583,11 @@ namespace ts
                         if (std::isfinite(duration))
                             priority.clearAt = priority.eta + duration;
                     }
-                    priority.vehicle      = static_cast<std::uint64_t>(v.id);
-                    priority.waitingSince = m_priorityTick;
-                    const auto it         = m_priorityWaiting.find(v.id);
+                    priority.vehicle          = static_cast<std::uint64_t>(v.id);
+                    const auto last           = m_lastMergeFrom.find(std::tuple{link->nodeId, link->id.to.segmentId, link->id.to.direction, link->id.to.index});
+                    priority.zipperLastServed = m_calibration.zipperMerges && last != m_lastMergeFrom.end() && last->second == link->id.from;
+                    priority.waitingSince     = m_priorityTick;
+                    const auto it             = m_priorityWaiting.find(v.id);
                     if (it != m_priorityWaiting.end() && it->second.movement == link->id)
                         priority.waitingSince = it->second.since;
                     currentWaiting.emplace(v.id, PriorityWait{link->id, priority.waitingSince});
@@ -1338,7 +1598,7 @@ namespace ts
                 if (!locked && m_rightOfWayEnabled && !signalled && priority.priority < ApproachPriority::Priority)
                     if (const auto it = priorityIntents.find(link->nodeId); it != priorityIntents.end())
                         for (const auto& other: it->second)
-                            if (other.vehicle != v.id && admissionConflict(link->nodeId, link->id, other.movement) && TrafficFlowPolicy::yieldsToArrival(priority.clearAt, other.eta, m_gapAcceptanceEnabled))
+                            if (other.vehicle != v.id && admissionConflict(link->nodeId, link->id, other.movement) && (!m_gapAcceptanceEnabled || !JunctionTrafficRules::fitsGap(priority.clearAt, other.eta, m_calibration.yieldGap)))
                             {
                                 mustYield = true;
                                 break;
@@ -1379,7 +1639,7 @@ namespace ts
                                     return false;
                                 // Near-line, same-direction merges use waiting order
                                 // instead of permanently favoring one geometric arm.
-                                return TrafficFlowPolicy::equalMerge(x.priority.headingX, x.priority.headingY, y.priority.headingX, y.priority.headingY, x.priority.eta, y.priority.eta);
+                                return m_calibration.zipperMerges && TrafficFlowPolicy::equalMerge(x.priority.headingX, x.priority.headingY, y.priority.headingX, y.priority.headingY, x.priority.eta, y.priority.eta);
                             });
                     for (const auto i: order)
                         ordered.push_back(requests[indices[i]]);
@@ -1397,6 +1657,9 @@ namespace ts
             {
                 const auto& r = requests[i];
                 if (!hasGrant(m_reservations, r.node, r.grant.movement, r.grant.vehicle) || !compatible(r))
+                    continue;
+                const bool zipperBlocked = r.mayRevoke && r.priority.zipperLastServed && r.priority.priority == ApproachPriority::Normal && approachSign(r.node, r.grant.movement.from) == JunctionSign::None && std::any_of(requests.begin(), requests.begin() + i, [&](const auto& other) { return other.node == r.node && other.priority.priority == ApproachPriority::Normal && !other.priority.zipperLastServed && other.grant.movement.from != r.grant.movement.from && other.grant.movement.to == r.grant.movement.to && approachSign(r.node, other.grant.movement.from) == JunctionSign::None && TrafficFlowPolicy::equalMerge(r.priority.headingX, r.priority.headingY, other.priority.headingX, other.priority.headingY, r.priority.eta, other.priority.eta); });
+                if (zipperBlocked)
                     continue;
                 if (JunctionFlowModel::retainSpeculativeGrant(requests, i, [&](const auto& a, const auto& b) { return admissionConflict(a.node, a.grant.movement, b.grant.movement); }))
                     protect(r.node, r.grant.movement, r.grant.vehicle);
@@ -1515,7 +1778,7 @@ namespace ts
                                 float clear = conflictingClearanceTime(link->nodeId, link->id, v.id);
                                 if (signalEnabled(link->nodeId))
                                 {
-                                    const auto state = signalState(link->nodeId,*lane,link->id);
+                                    const auto state = signalState(link->nodeId, *lane, link->id);
                                     if (state.aspect != JunctionSignal::Green && std::isfinite(state.untilGreen))
                                         clear = std::isfinite(clear) ? std::max(clear, state.untilGreen) : state.untilGreen;
                                 }
@@ -1608,6 +1871,12 @@ namespace ts
                         return Result::Moving;
                     }
                 }
+                if (v.part == VehiclePathPart::Lane)
+                {
+                    const auto* link = network.getConnection(route.connections[v.laneIndex]);
+                    if (link && !signalEnabled(link->nodeId) && approachPriority(link->nodeId, link->id.from) == ApproachPriority::Normal && approachSign(link->nodeId, link->id.from) == JunctionSign::None)
+                        m_lastMergeFrom.insert_or_assign(std::tuple{link->nodeId, link->id.to.segmentId, link->id.to.direction, link->id.to.index}, link->id.from);
+                }
                 v.distance = 0.0f;
                 if (v.part == VehiclePathPart::Lane)
                     v.part = VehiclePathPart::Connection;
@@ -1628,18 +1897,56 @@ namespace ts
             for (auto& [node, controller]: m_signals)
             {
                 (void) node;
-                double advance=dt;
-                if(controller.transitionRed>0)
+                if (pedestrianHeld(node))
+                    continue;
+                double advance = dt;
+                if (controller.transitionRed > 0)
                 {
-                    const float used=std::min(controller.transitionRed,dt);
-                    controller.transitionRed-=used;advance-=used;
+                    const float used = std::min(controller.transitionRed, dt);
+                    controller.transitionRed -= used;
+                    advance -= used;
                 }
-                if(controller.program)
+                if (controller.program)
                 {
-                    if(controller.programValid)
-                        controller.elapsed=std::fmod(controller.elapsed+advance,MovementSignalModel::cycleLength(*controller.program));
+                    if (controller.programValid)
+                    {
+                        const double cycle = MovementSignalModel::cycleLength(controller.effectiveProgram ? *controller.effectiveProgram : *controller.program);
+                        controller.elapsed += advance;
+                        if (controller.elapsed >= cycle)
+                        {
+                            controller.elapsed -= cycle;
+                            controller.effectiveProgram.reset();
+                            if (m_calibration.adaptiveSignals)
+                            {
+                                auto effective = *controller.program;
+                                std::vector<float> pressure(effective.phases.size());
+                                for (const auto& v: m_vehicles)
+                                {
+                                    if (v.laneChange)
+                                        continue;
+                                    walkUpcoming(v, network, 60.0f,
+                                                 [&](std::size_t, const Lane&, const LaneConnection& link, const Lane&, float)
+                                                 {
+                                                     if (link.nodeId == node)
+                                                     {
+                                                         for (std::size_t k = 0; k < effective.phases.size(); ++k)
+                                                             if (MovementSignalModel::contains(effective.phases[k], link.id))
+                                                                 pressure[k] += v.speed < 2.0f ? 2.0f : 1.0f;
+                                                         return false;
+                                                     }
+                                                     return isFreeContinuation(link.nodeId) || hasGrant(m_reservations, link.nodeId, link.id, v.id);
+                                                 });
+                                }
+                                const float largest = *std::max_element(pressure.begin(), pressure.end());
+                                for (std::size_t k = 0; k < effective.phases.size(); ++k)
+                                    effective.phases[k].green = CityFlowPolicy::adaptiveGreen(effective.phases[k].green, pressure[k], largest);
+                                controller.effectiveProgram = std::move(effective);
+                            }
+                        }
+                    }
                 }
-                else controller.elapsed=std::fmod(controller.elapsed+advance,JunctionTrafficRules::cycleLength(controller.plan));
+                else
+                    controller.elapsed = std::fmod(controller.elapsed + advance, JunctionTrafficRules::cycleLength(controller.plan));
             }
             m_reservations = reserveJunctions(network, occupancy, dt);
             updateClearanceForecasts(network);
@@ -1703,7 +2010,12 @@ namespace ts
                               v.speed           = motion.speed;
                               const auto result = advance(v, motion.distance, network);
                               if (result == Result::Arrived)
-                                  arrival(v.receiver);
+                              {
+                                  if constexpr (std::is_invocable_v<Arrival&, TrafficEndpointId, VehicleType>)
+                                      arrival(v.receiver, v.type);
+                                  else
+                                      arrival(v.receiver);
+                              }
                               if (result == Result::Invalid)
                                   ++m_cancelled;
                               return result != Result::Moving;
@@ -1717,6 +2029,11 @@ namespace ts
 
         std::map<VehicleId, VehicleDiagnostics> m_diagnostics;
         LaneGraph m_laneChangeGraph;
+        TrafficCalibration m_calibration{};
+        std::map<NodeId, PedestrianCrossing> m_crossings;
+        std::map<std::tuple<NodeId, SegmentId, LaneDirection, unsigned>, LaneId> m_lastMergeFrom;
+        std::uint64_t m_strategicLaneChanges = 0, m_congestionReroutes = 0;
+        std::size_t m_rerouteCursor = 0;
         MobilParameters m_mobilParameters{};
         bool m_mobilEnabled                  = false;
         bool m_testLaneChange                = false;
@@ -1736,10 +2053,11 @@ namespace ts
         struct SignalController
         {
             JunctionSignalPlan plan{};
-            double elapsed=0.0;
+            double elapsed = 0.0;
             std::optional<MovementSignalProgram> program;
-            bool programValid=false;
-            float transitionRed=0.0f;
+            std::optional<MovementSignalProgram> effectiveProgram;
+            bool programValid   = false;
+            float transitionRed = 0.0f;
         };
         struct StopRecord
         {

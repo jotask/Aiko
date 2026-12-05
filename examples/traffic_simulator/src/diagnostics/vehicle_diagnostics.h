@@ -16,7 +16,8 @@ namespace ts
         Conflict,
         Granted,
         Crossing,
-        Continuation
+        Continuation,
+        PedestrianHeld
     };
     struct VehicleDiagnostics
     {
@@ -52,6 +53,8 @@ namespace ts
                 return "Movement granted";
             case JunctionDecision::Crossing:
                 return "Crossing junction";
+            case JunctionDecision::PedestrianHeld:
+                return "Pedestrian crossing waiting / walking";
             case JunctionDecision::Continuation:
                 return "Free road continuation (no junction permission required)";
             default:

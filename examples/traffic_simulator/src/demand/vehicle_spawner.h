@@ -14,5 +14,6 @@ namespace ts
         std::uint64_t spawned         = 0;
         VehicleType vehicleType       = VehicleType::Car;
         DriverStyle driverStyle       = DriverStyle::Normal;
+        bool freightOnly              = false;
     };
 }

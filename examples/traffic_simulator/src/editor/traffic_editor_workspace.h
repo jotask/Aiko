@@ -233,7 +233,10 @@ namespace ts
                         if (ImGui::BeginTabItem("Settings", nullptr, tabFlags(Tab::Settings)))
                         {
                             if (ImGui::CollapsingHeader("Driving models", ImGuiTreeNodeFlags_DefaultOpen))
+                            {
                                 endpoints.renderDrivingPanel(vehicles);
+                                CitySettingsEditor::render(vehicles, demand);
+                            }
                             if (ImGui::CollapsingHeader("World display", ImGuiTreeNodeFlags_DefaultOpen))
                             {
                                 ImGui::Checkbox("Vehicles", &m_showVehicles);

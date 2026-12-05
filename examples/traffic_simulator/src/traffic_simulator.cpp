@@ -117,7 +117,7 @@ namespace ts
         m_lastSimulationUpdate = now;
         m_simulationClock.advance(elapsed, m_simulationPaused, m_simulationSpeed, [&](float dt)
         {
-            m_vehicles.update(dt, m_laneNetwork, [&](TrafficEndpointId id) { m_demand.received(id); });
+            m_vehicles.update(dt,m_laneNetwork,[&](TrafficEndpointId id,VehicleType type){m_demand.received(id,type);});
             m_demand.update(dt, m_laneNetwork, m_vehicles);
             m_statistics.tick(dt,m_vehicles,m_demand);
         });

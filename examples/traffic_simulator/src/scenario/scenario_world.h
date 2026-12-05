@@ -27,9 +27,10 @@ namespace ts
         Signals,
         Merge,
         Roundabout,
-        City
+        City,
+        CityServices
     };
-    inline constexpr const char* ScenarioNames[] = {"Empty sandbox", "IDM following", "MOBIL overtaking", "Uncontrolled intersection", "Priority and yield", "All-way STOP", "Traffic lights", "Merge laboratory", "Roundabout laboratory", "City stress test"};
+    inline constexpr const char* ScenarioNames[] = {"Empty sandbox", "IDM following", "MOBIL overtaking", "Uncontrolled intersection", "Priority and yield", "All-way STOP", "Traffic lights", "Merge laboratory", "Roundabout laboratory", "City stress test", "City services laboratory"};
 
     // A staged world: failed preset generation or loading cannot destroy the live world.
     struct ScenarioWorld
@@ -56,17 +57,56 @@ namespace ts
         w.vehicles.setRightOfWayEnabled(true);
         w.vehicles.setPredictiveApproachEnabled(true);
         w.vehicles.setGapAcceptanceEnabled(true);
-        w.vehicles.setMobilEnabled(preset == ScenarioPreset::MOBIL || preset == ScenarioPreset::City);
+        w.vehicles.setMobilEnabled(preset == ScenarioPreset::MOBIL || preset == ScenarioPreset::City || preset == ScenarioPreset::CityServices);
         if (preset == ScenarioPreset::Empty)
         {
             w.rebuild();
             return true;
         }
-        if (preset == ScenarioPreset::City)
+        if (preset == ScenarioPreset::City || preset == ScenarioPreset::CityServices)
         {
             buildDemoRoadNetwork(w.roads);
             w.rebuild();
             buildDemoTrafficDemand(w.roads, w.lanes, w.demand);
+            if (preset == ScenarioPreset::CityServices)
+            {
+                for (std::size_t i = 0; i < w.demand.receivers().size(); ++i)
+                {
+                    auto& f          = w.demand.receivers()[i].facility;
+                    f.kind           = static_cast<FacilityKind>(i % 5);
+                    f.capacity       = 12;
+                    f.dwellSeconds   = 20 + 10 * static_cast<float>(i % 4);
+                    f.emitDepartures = f.configured();
+                }
+                for (auto& sp: w.demand.spawners())
+                {
+                    sp.interval = std::max(sp.interval, 5.0f);
+                    if (sp.vehicleType == VehicleType::LightTruck)
+                    {
+                        sp.freightOnly = true;
+                        sp.interval    = 15;
+                        sp.destination = 0;
+                    }
+                }
+                // Demonstrate a single crossing at the first connected node;
+                // all other facilities/crossings are editable from the workspace.
+                if (!w.lanes.connections().empty())
+                    w.vehicles.setPedestrianCrossing(w.lanes.connections().front().nodeId, true, w.lanes, 20, 7);
+                w.demand.setCongestionRouting(true);
+                w.demand.setLiveRerouting(true);
+                for (const auto& link: w.lanes.connections())
+                {
+                    if (w.vehicles.pedestrianCrossing(link.nodeId))
+                        continue;
+                    auto program = w.vehicles.automaticSignalProgram(link.nodeId, w.lanes);
+                    if (program.phases.size() < 2 || !w.vehicles.setMovementSignalProgram(link.nodeId, program, w.lanes))
+                        continue;
+                    auto calibration            = w.vehicles.calibration();
+                    calibration.adaptiveSignals = true;
+                    w.vehicles.setCalibration(calibration);
+                    break;
+                }
+            }
             if (w.demand.spawners().empty() || w.demand.receivers().empty())
             {
                 error = "City preset has no valid endpoints";

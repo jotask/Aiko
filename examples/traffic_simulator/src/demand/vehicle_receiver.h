@@ -1,4 +1,5 @@
 #pragma once
+#include "city/city_traffic_models.h"
 #include "traffic_endpoint.h"
 
 namespace ts
@@ -7,5 +8,6 @@ namespace ts
     {
         TrafficEndpoint endpoint;
         std::uint64_t received = 0;
+        CityFacility facility{};
     };
 }

@@ -38,6 +38,7 @@ namespace ts
         std::uint64_t vehicle      = 0;
         float clearAt              = JunctionTrafficRules::Unknown;
         bool stopControlled        = false;
+        bool zipperLastServed      = false;
     };
 
     class RightOfWayModel
@@ -98,7 +99,7 @@ namespace ts
                     const auto& a = requests[i];
                     const auto& b = requests[j];
                     if (mergeTie(i, j) && a.priority == b.priority && !a.stopControlled && !b.stopControlled)
-                        p = 0;
+                        p = a.zipperLastServed == b.zipperLastServed ? 0 : a.zipperLastServed ? 1 : -1;
                     // A lower-precedence approach can go first if it can clear
                     // before the higher-precedence vehicle arrives. Never invert
                     // the order of two STOP approaches using a forecast.

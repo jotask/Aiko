@@ -42,9 +42,12 @@ namespace ts
                     return false;
                 }
             }
-            for(const auto& link:lanes.connections())
-                if(vehicles.movementSignalProgram(link.nodeId)&&!vehicles.movementSignalProgramValid(link.nodeId))
-                {error="Repair invalid movement signal programs before saving";return false;}
+            for (const auto& link: lanes.connections())
+                if (vehicles.movementSignalProgram(link.nodeId) && !vehicles.movementSignalProgramValid(link.nodeId))
+                {
+                    error = "Repair invalid movement signal programs before saving";
+                    return false;
+                }
             auto temp = file;
             temp += ".tmp";
             // Avoid truncating an existing file or another writer's temporary file.
@@ -61,7 +64,7 @@ namespace ts
                 return false;
             }
             out << std::setprecision(std::numeric_limits<float>::max_digits10);
-            out << "AIKO_TRAFFIC_SCENARIO 2\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
+            out << "AIKO_TRAFFIC_SCENARIO 3\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
             out << "NODES " << roads.nodes().size() << '\n';
             for (const auto& n: roads.nodes())
                 out << n.id << ' ' << n.position.x << ' ' << n.position.y << '\n';
@@ -118,18 +121,40 @@ namespace ts
                 out << static_cast<int>(vehicles.approachSign(node, lane->id)) << ' ' << static_cast<int>(vehicles.approachPriority(node, lane->id)) << ' ' << vehicles.signalGroup(node, *lane) << '\n';
             }
             std::vector<NodeId> programs;
-            for(auto node:signals) if(vehicles.movementSignalProgram(node)) programs.push_back(node);
+            for (auto node: signals)
+                if (vehicles.movementSignalProgram(node))
+                    programs.push_back(node);
             out << "MOVEMENT_SIGNALS " << programs.size() << '\n';
-            for(auto node:programs)
+            for (auto node: programs)
             {
-                const auto& program=*vehicles.movementSignalProgram(node);
+                const auto& program = *vehicles.movementSignalProgram(node);
                 out << node << ' ' << program.phases.size() << '\n';
-                for(const auto& phase:program.phases)
+                for (const auto& phase: program.phases)
                 {
                     out << phase.green << ' ' << phase.yellow << ' ' << phase.allRed << ' ' << phase.movements.size() << '\n';
-                    for(const auto& id:phase.movements) {writeLane(id.from);writeLane(id.to);out << '\n';}
+                    for (const auto& id: phase.movements)
+                    {
+                        writeLane(id.from);
+                        writeLane(id.to);
+                        out << '\n';
+                    }
                 }
             }
+            const auto& calibration = vehicles.calibration();
+            out << "CITY_SETTINGS " << calibration.acceleration << ' ' << calibration.headway << ' ' << calibration.minimumGap << ' ' << calibration.braking << ' ' << calibration.priorityHorizon << ' ' << calibration.yieldGap << ' ' << calibration.mandatoryLanes << ' ' << calibration.zipperMerges << ' ' << calibration.adaptiveSignals << ' ' << demand.congestionRouting() << ' ' << demand.liveRerouting() << '\n';
+            out << "CROSSINGS " << vehicles.pedestrianCrossings().size() << '\n';
+            for (const auto& [node, crossing]: vehicles.pedestrianCrossings())
+                out << node << ' ' << crossing.arrivalInterval << ' ' << crossing.walkingSeconds << '\n';
+            const auto facilities = std::count_if(demand.receivers().begin(), demand.receivers().end(), [](const auto& r) { return r.facility.configured(); });
+            out << "FACILITIES " << facilities << '\n';
+            for (const auto& r: demand.receivers())
+                if (r.facility.configured())
+                    out << r.endpoint.id << ' ' << static_cast<int>(r.facility.kind) << ' ' << r.facility.capacity << ' ' << r.facility.dwellSeconds << ' ' << r.facility.emitDepartures << '\n';
+            const auto freight = std::count_if(demand.spawners().begin(), demand.spawners().end(), [](const auto& s) { return s.freightOnly; });
+            out << "FREIGHT_SPAWNERS " << freight << '\n';
+            for (std::size_t i = 0; i < demand.spawners().size(); ++i)
+                if (demand.spawners()[i].freightOnly)
+                    out << i << '\n';
             out << "END\n";
             out.close();
             if (!out)
@@ -162,7 +187,7 @@ namespace ts
             int version        = 0;
             std::size_t n      = 0;
             const auto section = [&](const char* name, std::size_t maximum) { return bool(in >> tag >> n) && tag == name && n <= maximum; };
-            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2))
+            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2 && version != 3))
                 return fail("Unsupported or unreadable scenario");
             float radius = 0;
             bool mobil = false, predict = false, row = false, gap = false;
@@ -318,32 +343,87 @@ namespace ts
                 w.vehicles.setApproachPriority(node, lane, static_cast<ApproachPriority>(priority));
                 w.vehicles.setSignalGroup(node, lane, group);
             }
-            if(version==2)
+            if (version >= 2)
             {
-                if(!section("MOVEMENT_SIGNALS",2000)) return fail("Invalid movement signals section");
+                if (!section("MOVEMENT_SIGNALS", 2000))
+                    return fail("Invalid movement signals section");
                 std::set<NodeId> seenPrograms;
-                for(std::size_t i=0;i<n;++i)
+                for (std::size_t i = 0; i < n; ++i)
                 {
-                    NodeId old;std::size_t phases;
-                    if(!(in>>old>>phases)||!nodes.contains(old)||!seenPrograms.insert(old).second||
-                        phases==0||phases>MovementSignalModel::MaxPhases) return fail("Invalid movement program");
-                    const auto node=nodes.at(old);
-                    if(!w.vehicles.signalEnabled(node)) return fail("Movement program has no signal controller");
+                    NodeId old;
+                    std::size_t phases;
+                    if (!(in >> old >> phases) || !nodes.contains(old) || !seenPrograms.insert(old).second || phases == 0 || phases > MovementSignalModel::MaxPhases)
+                        return fail("Invalid movement program");
+                    const auto node = nodes.at(old);
+                    if (!w.vehicles.signalEnabled(node))
+                        return fail("Movement program has no signal controller");
                     MovementSignalProgram program;
-                    for(std::size_t k=0;k<phases;++k)
+                    for (std::size_t k = 0; k < phases; ++k)
                     {
-                        MovementSignalPhase phase;std::size_t count;
-                        if(!(in>>phase.green>>phase.yellow>>phase.allRed>>count)||!MovementSignalModel::validTiming(phase)||
-                            count==0||count>MovementSignalModel::MaxMovements) return fail("Invalid movement phase");
-                        for(std::size_t j=0;j<count;++j)
+                        MovementSignalPhase phase;
+                        std::size_t count;
+                        if (!(in >> phase.green >> phase.yellow >> phase.allRed >> count) || !MovementSignalModel::validTiming(phase) || count == 0 || count > MovementSignalModel::MaxMovements)
+                            return fail("Invalid movement phase");
+                        for (std::size_t j = 0; j < count; ++j)
                         {
                             LaneConnectionId id{};
-                            if(!readLane(id.from)||!readLane(id.to)) return fail("Invalid phase lane ID");
+                            if (!readLane(id.from) || !readLane(id.to))
+                                return fail("Invalid phase lane ID");
                             phase.movements.push_back(id);
                         }
                         program.phases.push_back(std::move(phase));
                     }
-                    if(!w.vehicles.setMovementSignalProgram(node,program,w.lanes)) return fail("Movement program conflicts or has missing movements");
+                    if (!w.vehicles.setMovementSignalProgram(node, program, w.lanes))
+                        return fail("Movement program conflicts or has missing movements");
+                }
+            }
+            if (version == 3)
+            {
+                TrafficCalibration p{};
+                bool cost = false, live = false;
+                if (!(in >> tag >> p.acceleration >> p.headway >> p.minimumGap >> p.braking >> p.priorityHorizon >> p.yieldGap >> p.mandatoryLanes >> p.zipperMerges >> p.adaptiveSignals >> cost >> live) || tag != "CITY_SETTINGS" || !w.vehicles.setCalibration(p))
+                    return fail("Invalid city settings");
+                w.demand.setCongestionRouting(cost);
+                w.demand.setLiveRerouting(live);
+                std::set<NodeId> crossingNodes;
+                if (!section("CROSSINGS", 2000))
+                    return fail("Invalid crossing section");
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    NodeId old;
+                    float interval, duration;
+                    if (!(in >> old >> interval >> duration) || !nodes.contains(old) || !crossingNodes.insert(old).second || !w.vehicles.setPedestrianCrossing(nodes.at(old), true, w.lanes, interval, duration))
+                        return fail("Invalid pedestrian crossing");
+                }
+                std::set<TrafficEndpointId> facilityIds;
+                if (!section("FACILITIES", 10000))
+                    return fail("Invalid facility section");
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    TrafficEndpointId old;
+                    int kind;
+                    unsigned capacity;
+                    float dwell;
+                    bool departures;
+                    if (!(in >> old >> kind >> capacity >> dwell >> departures) || !receivers.contains(old) || !facilityIds.insert(old).second || kind < 1 || kind > 4 || !CityFacility::valid(static_cast<FacilityKind>(kind), capacity, dwell))
+                        return fail("Invalid city facility");
+                    auto it = std::find_if(w.demand.receivers().begin(), w.demand.receivers().end(), [&](const auto& r) { return r.endpoint.id == receivers.at(old); });
+                    if (it == w.demand.receivers().end())
+                        return fail("Missing facility receiver");
+                    it->facility.kind           = static_cast<FacilityKind>(kind);
+                    it->facility.capacity       = capacity;
+                    it->facility.dwellSeconds   = dwell;
+                    it->facility.emitDepartures = departures;
+                }
+                std::set<std::size_t> freightIndices;
+                if (!section("FREIGHT_SPAWNERS", 10000))
+                    return fail("Invalid freight section");
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    std::size_t index;
+                    if (!(in >> index) || index >= w.demand.spawners().size() || !freightIndices.insert(index).second || w.demand.spawners()[index].vehicleType == VehicleType::Car)
+                        return fail("Invalid freight spawner");
+                    w.demand.spawners()[index].freightOnly = true;
                 }
             }
             if (!(in >> tag) || tag != "END" || (in >> tag))
