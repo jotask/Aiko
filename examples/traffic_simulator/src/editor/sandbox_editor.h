@@ -1,6 +1,7 @@
 #pragma once
 #include "diagnostics/traffic_statistics.h"
 #include "road_editor.h"
+#include "movement_signal_editor.h"
 #include "scenario/scenario_persistence.h"
 
 #include <layers/contexts/input_context.h>
@@ -54,6 +55,7 @@ namespace ts
         }
         void clearSelection()
         {
+            m_signalEditor.clear();
             m_selected.reset();
             m_hoverLane.reset();
             m_selectedJunction = InvalidNodeId;
@@ -214,6 +216,21 @@ namespace ts
                             ctx.drawCircle({p->position.x, p->position.y, 0.8f}, {v.length * 0.65f}, 24, highlight);
                             break;
                         }
+            if(vehicles.movementSignalProgram(m_selectedJunction))
+            {
+                for(const auto& link:network.connections()) if(link.nodeId==m_selectedJunction)
+                {
+                    const auto* lane=network.getLane(link.id.from); if(!lane) continue;
+                    const auto state=vehicles.signalState(link.nodeId,*lane,link.id);
+                    const aiko::Color color=state.aspect==JunctionSignal::Green?aiko::Color{.2f,.95f,.35f,1}:
+                        state.aspect==JunctionSignal::Yellow?aiko::Color{1,.8f,.15f,1}:aiko::Color{1,.25f,.25f,1};
+                    for(std::size_t i=1;i<link.samples.size();++i)
+                    {
+                        const auto a=link.samples[i-1].position,b=link.samples[i].position;
+                        ctx.drawLine({a.x,a.y,.83f},{b.x,b.y,.83f},color);
+                    }
+                }
+            }
         }
         void renderScenarioPanel()
         {
@@ -334,7 +351,7 @@ namespace ts
                         ImGui::Text("Sign %d | Priority %d", static_cast<int>(vehicles.approachSign(link->nodeId, lane->id)), static_cast<int>(vehicles.approachPriority(link->nodeId, lane->id)));
                         if (vehicles.signalEnabled(link->nodeId))
                         {
-                            const auto signal = vehicles.signalState(link->nodeId, *lane);
+                            const auto signal=vehicles.signalState(link->nodeId,*lane,link->id);
                             ImGui::Text("Signal %s | Changes in %.2fs", signal.aspect == JunctionSignal::Green ? "GREEN" : signal.aspect == JunctionSignal::Yellow ? "YELLOW" : "RED", signal.remaining);
                         }
                     }
@@ -406,13 +423,16 @@ namespace ts
                 vehicles.setSignalEnabled(node, signals);
             if (signals)
             {
-                auto plan    = vehicles.signalPlan(node);
+                if(!vehicles.movementSignalProgram(node))
+                {
+                auto plan=vehicles.signalPlan(node);
                 bool changed = ImGui::SliderFloat("Green A", &plan.greenA, 5, 90, "%.1f s");
                 changed |= ImGui::SliderFloat("Green B", &plan.greenB, 5, 90, "%.1f s");
                 changed |= ImGui::SliderFloat("Yellow", &plan.yellow, 2, 10, "%.1f s");
                 changed |= ImGui::SliderFloat("All red", &plan.allRed, 1, 10, "%.1f s");
-                if (changed)
-                    vehicles.setSignalPlan(node, plan);
+                if(changed) vehicles.setSignalPlan(node,plan);
+                }
+                m_signalEditor.renderPanel(node,network,vehicles);
                 ImGui::TextDisabled("Signals override static signs while enabled.");
             }
             else
@@ -448,7 +468,13 @@ namespace ts
                     ImGui::TextDisabled("Selected in world");
                 if (signals)
                 {
-                    int group = vehicles.signalGroup(node, *lane);
+                    if(vehicles.movementSignalProgram(node))
+                    {
+                        ImGui::TextDisabled("Movement phases configured above");
+                        ImGui::PopID();
+                        continue;
+                    }
+                    int group=vehicles.signalGroup(node,*lane);
                     if (ImGui::Combo("Phase", &group, "A\0B\0"))
                         vehicles.setSignalGroup(node, id, group);
                     const auto state = vehicles.signalState(node, *lane);
@@ -476,7 +502,8 @@ namespace ts
         }
 
     private:
-        int m_tool                = 0;
+        MovementSignalEditor m_signalEditor;
+        int m_tool=0;
         NodeId m_selectedJunction = InvalidNodeId;
         std::optional<LaneId> m_selectedApproach;
         SandboxAction m_confirmAction = SandboxAction::None;

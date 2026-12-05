@@ -42,6 +42,9 @@ namespace ts
                     return false;
                 }
             }
+            for(const auto& link:lanes.connections())
+                if(vehicles.movementSignalProgram(link.nodeId)&&!vehicles.movementSignalProgramValid(link.nodeId))
+                {error="Repair invalid movement signal programs before saving";return false;}
             auto temp = file;
             temp += ".tmp";
             // Avoid truncating an existing file or another writer's temporary file.
@@ -58,7 +61,7 @@ namespace ts
                 return false;
             }
             out << std::setprecision(std::numeric_limits<float>::max_digits10);
-            out << "AIKO_TRAFFIC_SCENARIO 1\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
+            out << "AIKO_TRAFFIC_SCENARIO 2\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
             out << "NODES " << roads.nodes().size() << '\n';
             for (const auto& n: roads.nodes())
                 out << n.id << ' ' << n.position.x << ' ' << n.position.y << '\n';
@@ -114,6 +117,19 @@ namespace ts
                 writeLane(lane->id);
                 out << static_cast<int>(vehicles.approachSign(node, lane->id)) << ' ' << static_cast<int>(vehicles.approachPriority(node, lane->id)) << ' ' << vehicles.signalGroup(node, *lane) << '\n';
             }
+            std::vector<NodeId> programs;
+            for(auto node:signals) if(vehicles.movementSignalProgram(node)) programs.push_back(node);
+            out << "MOVEMENT_SIGNALS " << programs.size() << '\n';
+            for(auto node:programs)
+            {
+                const auto& program=*vehicles.movementSignalProgram(node);
+                out << node << ' ' << program.phases.size() << '\n';
+                for(const auto& phase:program.phases)
+                {
+                    out << phase.green << ' ' << phase.yellow << ' ' << phase.allRed << ' ' << phase.movements.size() << '\n';
+                    for(const auto& id:phase.movements) {writeLane(id.from);writeLane(id.to);out << '\n';}
+                }
+            }
             out << "END\n";
             out.close();
             if (!out)
@@ -146,7 +162,7 @@ namespace ts
             int version        = 0;
             std::size_t n      = 0;
             const auto section = [&](const char* name, std::size_t maximum) { return bool(in >> tag >> n) && tag == name && n <= maximum; };
-            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || version != 1)
+            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2))
                 return fail("Unsupported or unreadable scenario");
             float radius = 0;
             bool mobil = false, predict = false, row = false, gap = false;
@@ -301,6 +317,34 @@ namespace ts
                 w.vehicles.setApproachSign(node, lane, static_cast<JunctionSign>(sign));
                 w.vehicles.setApproachPriority(node, lane, static_cast<ApproachPriority>(priority));
                 w.vehicles.setSignalGroup(node, lane, group);
+            }
+            if(version==2)
+            {
+                if(!section("MOVEMENT_SIGNALS",2000)) return fail("Invalid movement signals section");
+                std::set<NodeId> seenPrograms;
+                for(std::size_t i=0;i<n;++i)
+                {
+                    NodeId old;std::size_t phases;
+                    if(!(in>>old>>phases)||!nodes.contains(old)||!seenPrograms.insert(old).second||
+                        phases==0||phases>MovementSignalModel::MaxPhases) return fail("Invalid movement program");
+                    const auto node=nodes.at(old);
+                    if(!w.vehicles.signalEnabled(node)) return fail("Movement program has no signal controller");
+                    MovementSignalProgram program;
+                    for(std::size_t k=0;k<phases;++k)
+                    {
+                        MovementSignalPhase phase;std::size_t count;
+                        if(!(in>>phase.green>>phase.yellow>>phase.allRed>>count)||!MovementSignalModel::validTiming(phase)||
+                            count==0||count>MovementSignalModel::MaxMovements) return fail("Invalid movement phase");
+                        for(std::size_t j=0;j<count;++j)
+                        {
+                            LaneConnectionId id{};
+                            if(!readLane(id.from)||!readLane(id.to)) return fail("Invalid phase lane ID");
+                            phase.movements.push_back(id);
+                        }
+                        program.phases.push_back(std::move(phase));
+                    }
+                    if(!w.vehicles.setMovementSignalProgram(node,program,w.lanes)) return fail("Movement program conflicts or has missing movements");
+                }
             }
             if (!(in >> tag) || tag != "END" || (in >> tag))
                 return fail("Invalid scenario terminator");

@@ -8,6 +8,7 @@
 #include "junction_flow_model.h"
 #include "junction_right_of_way.h"
 #include "junction_traffic_rules.h"
+#include "movement_signal_program.h"
 #include "mobil_model.h"
 #include "navigation/lane_sampler.h"
 #include "navigation/network_edit_reconciliation.h"
@@ -78,8 +79,8 @@ namespace ts
             m_priorityTick                                = 0;
             for (auto& [node, controller]: m_signals)
             {
-                (void) node;
-                controller.elapsed = 0;
+                (void) node; controller.elapsed=0;
+                controller.transitionRed=controller.program&&!controller.program->phases.empty()?std::max(2.0f,controller.program->phases.front().allRed):0.0f;
             }
         }
         bool isFreeContinuation(NodeId node) const
@@ -148,7 +149,7 @@ namespace ts
             if (auto it = m_signals.find(node); it != m_signals.end() && JunctionTrafficRules::valid(plan))
             {
                 it->second.plan    = plan;
-                it->second.elapsed = std::fmod(it->second.elapsed, JunctionTrafficRules::cycleLength(plan));
+                if(!it->second.program) it->second.elapsed=std::fmod(it->second.elapsed,JunctionTrafficRules::cycleLength(plan));
             }
         }
         int signalGroup(NodeId node, const Lane& lane) const
@@ -171,7 +172,66 @@ namespace ts
             const auto it = m_signals.find(node);
             if (it == m_signals.end())
                 return {JunctionSignal::Green, JunctionTrafficRules::Unknown, 0.0f};
-            return JunctionTrafficRules::signal(it->second.plan, it->second.elapsed, signalGroup(node, lane));
+            // This overload is legacy approach state only. Custom phases must query an exact movement.
+            if(it->second.program) return {JunctionSignal::Red,JunctionTrafficRules::Unknown,JunctionTrafficRules::Unknown};
+            if(it->second.transitionRed>0)
+            {
+                const auto next=JunctionTrafficRules::signal(it->second.plan,0,signalGroup(node,lane));
+                return {JunctionSignal::Red,it->second.transitionRed+next.untilGreen,it->second.transitionRed+next.untilGreen};
+            }
+            return JunctionTrafficRules::signal(it->second.plan,it->second.elapsed,signalGroup(node,lane));
+        }
+        const MovementSignalProgram* movementSignalProgram(NodeId node) const
+        {
+            const auto it=m_signals.find(node);
+            return it==m_signals.end()||!it->second.program?nullptr:&*it->second.program;
+        }
+        bool movementSignalProgramValid(NodeId node) const
+        {
+            const auto it=m_signals.find(node);
+            return it!=m_signals.end()&&it->second.program&&it->second.programValid;
+        }
+        std::string validateSignalProgram(NodeId node,const MovementSignalProgram& p,const LaneNetwork& network) const
+        { return MovementSignalModel::validate(p,node,network,m_conflictMatrix); }
+        MovementSignalProgram automaticSignalProgram(NodeId node,const LaneNetwork& network) const
+        { return MovementSignalModel::automatic(node,network,m_conflictMatrix); }
+        bool setMovementSignalProgram(NodeId node,const MovementSignalProgram& p,const LaneNetwork& network)
+        {
+            if(!validateSignalProgram(node,p,network).empty()) return false;
+            auto& controller=m_signals[node];
+            if(controller.program&&*controller.program==p&&controller.programValid) return true;
+            controller.program=p;controller.programValid=true;controller.elapsed=0;
+            controller.transitionRed=std::max(2.0f,p.phases.front().allRed);
+            return true;
+        }
+        void clearMovementSignalProgram(NodeId node)
+        {
+            const auto it=m_signals.find(node);
+            if(it==m_signals.end()||!it->second.program) return;
+            auto& c=it->second;c.program.reset();c.programValid=false;c.elapsed=0;
+            c.transitionRed=std::max(2.0f,c.plan.allRed);
+        }
+        MovementSignalPosition movementSignalPosition(NodeId node) const
+        {
+            const auto it=m_signals.find(node);
+            if(it==m_signals.end()||!it->second.program||!it->second.programValid) return {};
+            const auto& c=it->second;
+            if(c.transitionRed>0) return {0,JunctionSignal::Red,c.transitionRed};
+            return MovementSignalModel::position(*c.program,c.elapsed);
+        }
+        JunctionSignalState signalState(NodeId node,const Lane& lane,const LaneConnectionId& movement) const
+        {
+            const auto it=m_signals.find(node);
+            if(it==m_signals.end()) return {JunctionSignal::Green,JunctionTrafficRules::Unknown,0};
+            const auto& c=it->second;
+            if(!c.program) return signalState(node,lane);
+            if(!c.programValid) return {JunctionSignal::Red,JunctionTrafficRules::Unknown,JunctionTrafficRules::Unknown};
+            if(c.transitionRed>0)
+            {
+                const auto next=MovementSignalModel::signal(*c.program,0,movement);
+                return {JunctionSignal::Red,c.transitionRed+next.untilGreen,c.transitionRed+next.untilGreen};
+            }
+            return MovementSignalModel::signal(*c.program,c.elapsed,movement);
         }
         void resetTrafficControls()
         {
@@ -295,7 +355,15 @@ namespace ts
                 maxLength    = std::max(maxLength, p.length);
                 maxWidth     = std::max(maxWidth, p.width);
             }
-            m_conflictMatrix.rebuild(next, maxLength, maxWidth, StopLineMargin);
+            m_conflictMatrix.rebuild(next,maxLength,maxWidth,StopLineMargin);
+            // Topology edits cannot silently authorize a newly conflicting path.
+            // An invalid custom program remains installed, but holds all red.
+            for(auto& [node,c]:m_signals) if(c.program)
+            {
+                const bool valid=validateSignalProgram(node,*c.program,next).empty();
+                if(valid&&!c.programValid) {c.elapsed=0;c.transitionRed=std::max(2.0f,c.program->phases.front().allRed);}
+                c.programValid=valid;
+            }
             // Keep short intermediate lanes on controlled traversal: their
             // front/rear occupancy may span more than one node in one tick.
             m_roadContinuations.rebuild(next, m_conflictMatrix, maxLength + 4.0f);
@@ -1189,7 +1257,7 @@ namespace ts
                 }
                 if (signalled)
                 {
-                    const auto state      = signalState(link->nodeId, *lane);
+                    const auto state      = signalState(link->nodeId,*lane,link->id);
                     const bool existing   = hasGrant(m_reservations, link->nodeId, link->id, v.id);
                     const auto old        = m_yellowCommitments.find(v.id);
                     const bool committed  = existing && old != m_yellowCommitments.end() && old->second == link->id;
@@ -1447,7 +1515,7 @@ namespace ts
                                 float clear = conflictingClearanceTime(link->nodeId, link->id, v.id);
                                 if (signalEnabled(link->nodeId))
                                 {
-                                    const auto state = signalState(link->nodeId, *lane);
+                                    const auto state = signalState(link->nodeId,*lane,link->id);
                                     if (state.aspect != JunctionSignal::Green && std::isfinite(state.untilGreen))
                                         clear = std::isfinite(clear) ? std::max(clear, state.untilGreen) : state.untilGreen;
                                 }
@@ -1560,7 +1628,18 @@ namespace ts
             for (auto& [node, controller]: m_signals)
             {
                 (void) node;
-                controller.elapsed = std::fmod(controller.elapsed + dt, JunctionTrafficRules::cycleLength(controller.plan));
+                double advance=dt;
+                if(controller.transitionRed>0)
+                {
+                    const float used=std::min(controller.transitionRed,dt);
+                    controller.transitionRed-=used;advance-=used;
+                }
+                if(controller.program)
+                {
+                    if(controller.programValid)
+                        controller.elapsed=std::fmod(controller.elapsed+advance,MovementSignalModel::cycleLength(*controller.program));
+                }
+                else controller.elapsed=std::fmod(controller.elapsed+advance,JunctionTrafficRules::cycleLength(controller.plan));
             }
             m_reservations = reserveJunctions(network, occupancy, dt);
             updateClearanceForecasts(network);
@@ -1657,7 +1736,10 @@ namespace ts
         struct SignalController
         {
             JunctionSignalPlan plan{};
-            double elapsed = 0.0;
+            double elapsed=0.0;
+            std::optional<MovementSignalProgram> program;
+            bool programValid=false;
+            float transitionRed=0.0f;
         };
         struct StopRecord
         {

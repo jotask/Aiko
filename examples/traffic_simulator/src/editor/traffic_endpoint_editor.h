@@ -130,7 +130,10 @@ namespace ts
                     if (light)
                     {
                         const auto state = vehicles.signalState(lane.endNodeId, lane);
-                        color            = state.aspect == JunctionSignal::Green ? green : state.aspect == JunctionSignal::Yellow ? yellow : red;
+                        // A mixed approach has no single signal aspect. Cyan identifies movement-based control;
+                        // exact red/yellow/green paths appear when the junction is selected.
+                        color=vehicles.movementSignalProgram(lane.endNodeId)?aiko::Color{.25f,.8f,1.0f,1.0f}:
+                            state.aspect==JunctionSignal::Green?green:state.aspect==JunctionSignal::Yellow?yellow:red;
                     }
                     // A priority approach has no mandatory stop line. Draw a diamond instead.
                     if (light || sign != JunctionSign::None)
