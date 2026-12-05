@@ -1,6 +1,8 @@
 #pragma once
 #include "vehicle_types.h"
 #include "vehicle_properties.h"
+#include "lane_change.h"
+#include <optional>
 #include "navigation/traffic_route.h"
 
 namespace ts
@@ -26,5 +28,7 @@ namespace ts
         DriverStyle style = DriverStyle::Normal;
         DriverParameters driver{};
         float lateralAcceleration = 2.5f;
+        std::optional<LaneChange> laneChange;
+        float laneChangeCooldown = 0.0f;
     };
 }

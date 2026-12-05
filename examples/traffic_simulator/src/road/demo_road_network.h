@@ -56,13 +56,23 @@ namespace ts
                 connect(x, y, x, y + 1, x != 1 && y == 1);
 
         // Four dead-end access roads are convenient locations for demand.
-        const NodeId west = network.addNode({-98.0f, 0.0f});
-        const NodeId east = network.addNode({98.0f, 0.0f});
-        const NodeId south = network.addNode({0.0f, -98.0f});
-        const NodeId north = network.addNode({0.0f, 98.0f});
-        network.addSegment(west, ids[1][0], profile);
-        network.addSegment(ids[1][2], east, profile);
-        network.addSegment(south, ids[0][1], profile);
-        network.addSegment(ids[2][1], north, profile);
+        const NodeId west = network.addNode({-130.0f, 0.0f});
+        const NodeId east = network.addNode({130.0f, 0.0f});
+        const NodeId south = network.addNode({0.0f, -130.0f});
+        const NodeId north = network.addNode({0.0f, 130.0f});
+        // Widen the straight access roads for the lane-change laboratory.
+        // If a wider profile fails geometry validation, keep the old road.
+        RoadProfile access = profile;
+        access.forwardLaneCount = 2;
+        access.backwardLaneCount = 2;
+        const auto addAccess = [&](NodeId start, NodeId end)
+        {
+            if (network.addSegment(start, end, access) == InvalidSegmentId)
+                network.addSegment(start, end, profile);
+        };
+        addAccess(west, ids[1][0]);
+        addAccess(ids[1][2], east);
+        addAccess(south, ids[0][1]);
+        addAccess(ids[2][1], north);
     }
 }

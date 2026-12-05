@@ -3,6 +3,7 @@
 #include "vehicle.h"
 #include "intelligent_driver_model.h"
 #include "driving_speed.h"
+#include "mobil_model.h"
 #include "navigation/lane_sampler.h"
 #include "navigation/network_edit_reconciliation.h"
 
@@ -24,6 +25,12 @@ namespace ts
         static constexpr float MaxStep = 0.05f;
         const std::vector<Vehicle>& vehicles() const { return m_vehicles; }
         std::uint64_t cancelled() const { return m_cancelled; }
+        bool mobilEnabled() const { return m_mobilEnabled; }
+        void setMobilEnabled(bool enabled) { m_mobilEnabled = enabled; }
+        void requestTestLaneChange() { m_testLaneChange = true; }
+        bool lastTestAccepted() const { return m_lastTestAccepted; }
+        std::uint64_t laneChangesStarted() const { return m_laneChangesStarted; }
+        std::uint64_t laneChangesCompleted() const { return m_laneChangesCompleted; }
         void clear()
         {
             m_cancelled += m_vehicles.size();
@@ -37,9 +44,13 @@ namespace ts
         void networkChanged(const LaneNetwork& previous, const LaneNetwork& next,
                             const LaneGraph& graph, ReceiverLookup&& receiverLookup)
         {
+            m_laneChangeGraph = graph;
             const auto oldSize = m_vehicles.size();
             std::erase_if(m_vehicles, [&](Vehicle& v)
             {
+                // Safe initial policy: cancel a transition if a network rebuild
+                // occurs. Seamless relocation during edits remains future work.
+                if (v.laneChange) return true;
                 auto& trip = v.trip;
                 auto& route = trip.route;
                 const auto* receiver = receiverLookup(v.receiver);
@@ -132,6 +143,8 @@ namespace ts
                 {
                     if (other.trip.route.lanes[other.laneIndex] == id)
                         separation = std::abs(other.distance - distance);
+                    if (other.laneChange && other.laneChange->targetTrip.route.lanes.front() == id)
+                        separation = std::min(separation, std::abs(other.distance-distance));
                     // A car just beyond an incoming/outgoing connection can still
                     // have its rear/front at the junction mouth. Adjacent path
                     // checks below and reservations cover the connection itself.
@@ -187,6 +200,11 @@ namespace ts
             if (v.part == VehiclePathPart::Lane)
             {
                 const auto* lane = network.getLane(v.trip.route.lanes[v.laneIndex]);
+                if (lane && v.laneChange)
+                {
+                    const auto* target = network.getLane(v.laneChange->targetTrip.route.lanes.front());
+                    if (target) return sampleLaneChange(*lane, *target, *v.laneChange, v.distance);
+                }
                 return lane ? LaneSampler::sample(lane->samples, v.distance) : std::nullopt;
             }
             if (v.laneIndex >= v.trip.route.connections.size()) return std::nullopt;
@@ -222,6 +240,8 @@ namespace ts
             float distance;
             float speed;
             float length;
+            float desiredSpeed;
+            DriverParameters driver;
         };
         using Occupancy = std::map<PathKey, std::vector<Occupant>>;
         using Reservations = std::map<NodeId, VehicleId>;
@@ -242,7 +262,10 @@ namespace ts
                 const auto path = v.part == VehiclePathPart::Lane ?
                     laneKey(v.trip.route.lanes[v.laneIndex]) :
                     connectionKey(v.trip.route.connections[v.laneIndex]);
-                result[path].push_back({v.id, v.distance, v.speed, v.length});
+                const Occupant car{v.id, v.distance, v.speed, v.length, v.desiredSpeed, v.driver};
+                result[path].push_back(car);
+                if (v.laneChange)
+                    result[laneKey(v.laneChange->targetTrip.route.lanes.front())].push_back(car);
             }
             for (auto& [path, cars] : result)
             {
@@ -267,6 +290,150 @@ namespace ts
             return car == cars.end() ? nullptr : &*car;
         }
 
+        struct Neighbors
+        {
+            const Occupant* ahead = nullptr;
+            const Occupant* behind = nullptr;
+        };
+
+        static Neighbors neighbors(const Occupancy& occupancy, const LaneId& lane,
+                                   float distance, VehicleId self)
+        {
+            Neighbors result;
+            const auto it = occupancy.find(laneKey(lane));
+            if (it == occupancy.end()) return result;
+            for (const auto& car : it->second)
+            {
+                if (car.id == self) continue;
+                if (car.distance < distance) result.behind = &car;
+                else { result.ahead = &car; break; }
+            }
+            return result;
+        }
+
+        static float bumperGap(const Occupant& follower, const Occupant& leader)
+        {
+            return leader.distance - follower.distance - (leader.length + follower.length)*0.5f;
+        }
+
+        // Local hypothetical IDM acceleration. No mutation of any vehicle.
+        static float localAcceleration(const Occupant& car, const Occupant* ahead, float limit)
+        {
+            return IntelligentDriverModel::acceleration(car.speed, std::min(car.desiredSpeed, limit),
+                ahead ? bumperGap(car, *ahead) : Infinity, ahead ? ahead->speed : 0.0f, car.driver);
+        }
+
+        static MobilSituation mobilSituation(const Occupant& ego, const Neighbors& old,
+            const Neighbors& target, float oldLimit, float newLimit)
+        {
+            MobilSituation result;
+            result.ego = {localAcceleration(ego, old.ahead, oldLimit),
+                          localAcceleration(ego, target.ahead, newLimit)};
+            if (old.behind)
+                result.oldFollower = MobilAccelerationPair{
+                    localAcceleration(*old.behind, &ego, oldLimit),
+                    localAcceleration(*old.behind, old.ahead, oldLimit)};
+            if (target.behind)
+                result.newFollower = MobilAccelerationPair{
+                    localAcceleration(*target.behind, target.ahead, newLimit),
+                    localAcceleration(*target.behind, &ego, newLimit)};
+            return result;
+        }
+
+        // Independent, conservative geometric and closing-speed guard, even
+        // when the manual test button bypasses the student's decision model.
+        static bool sufficientClearance(const Occupant& follower, const Occupant& leader)
+        {
+            const float closing = std::max(0.0f, follower.speed-leader.speed);
+            const float gap = std::max(follower.driver.minimumGap, leader.driver.minimumGap);
+            const float required = gap + follower.speed*0.5f +
+                closing*closing/(2.0f*std::max(0.1f, follower.driver.comfortableBraking));
+            return bumperGap(follower, leader) >= required;
+        }
+
+        std::optional<LaneChange> proposeLaneChange(const Vehicle& v, const Lane& from,
+            const Lane& to, const LaneNetwork& network, float length) const
+        {
+            if (!compatibleLaneChangeGeometry(from, to) || v.width > to.width ||
+                v.distance + length + RequestDistance + v.length*0.5f > std::min(from.length, to.length))
+                return std::nullopt;
+            const auto& route = v.trip.route;
+            if (v.laneIndex + 1 >= route.lanes.size()) return std::nullopt;
+            const auto* destination = network.getLane(route.lanes.back());
+            if (!destination || destination->length <= 0.0f) return std::nullopt;
+            const TrafficEndpoint origin{0, to.id, v.distance/to.length, true};
+            const TrafficEndpoint receiver{v.receiver, destination->id,
+                v.trip.endDistance/destination->length, true};
+            auto trip = findTrafficRoute(m_laneChangeGraph, network, origin, receiver);
+            if (!trip || trip->route.lanes.size() < 2) return std::nullopt;
+            // Preserve the intended next road. No discretionary detours or
+            // mandatory turn-lane planning in this first milestone.
+            const auto next = route.lanes[v.laneIndex+1];
+            const auto replacement = trip->route.lanes[1];
+            if (next.segmentId != replacement.segmentId || next.direction != replacement.direction)
+                return std::nullopt;
+            return LaneChange{std::move(*trip), v.distance, length};
+        }
+
+        void startLaneChanges(float dt, const LaneNetwork& network, Occupancy& occupancy)
+        {
+            const bool test = std::exchange(m_testLaneChange, false);
+            bool testUsed = false;
+            for (auto& v : m_vehicles)
+            {
+                v.laneChangeCooldown = std::max(0.0f, v.laneChangeCooldown-dt);
+                if ((!m_mobilEnabled && (!test || testUsed)) || v.laneChange ||
+                    v.part != VehiclePathPart::Lane || v.laneChangeCooldown > 0.0f ||
+                    v.speed < 2.0f || v.distance < v.length*0.5f + 5.0f) continue;
+                const auto* from = network.getLane(v.trip.route.lanes[v.laneIndex]);
+                if (!from) continue;
+                // Serialize lateral transitions on each road, including
+                // opposite directions. Conservative conflict avoidance.
+                if (std::any_of(m_vehicles.begin(), m_vehicles.end(), [&](const Vehicle& other)
+                    { return other.laneChange && other.trip.route.lanes[other.laneIndex].segmentId == from->id.segmentId; })) continue;
+                const float length = std::max(12.0f, 2.5f*v.speed);
+                const Occupant ego{v.id, v.distance, v.speed, v.length, v.desiredSpeed, v.driver};
+                const auto old = neighbors(occupancy, from->id, v.distance, v.id);
+                if (old.ahead && !sufficientClearance(ego, *old.ahead)) continue;
+                std::optional<LaneChange> best;
+                float bestScore = -Infinity;
+                const bool manual = test && !testUsed;
+                for (const int side : {-1, 1})
+                {
+                    if (side < 0 && from->id.index == 0) continue;
+                    if (side > 0 && from->id.index == std::numeric_limits<std::uint32_t>::max()) continue;
+                    auto targetId = from->id;
+                    if (side < 0) --targetId.index; else ++targetId.index;
+                    const auto* to = network.getLane(targetId);
+                    if (!to) continue;
+                    auto change = proposeLaneChange(v, *from, *to, network, length);
+                    if (!change) continue;
+                    const auto target = neighbors(occupancy, to->id, v.distance, v.id);
+                    if (target.ahead && !sufficientClearance(ego, *target.ahead)) continue;
+                    if (target.behind && !sufficientClearance(*target.behind, ego)) continue;
+                    const auto situation = mobilSituation(ego, old, target, from->speedLimit, to->speedLimit);
+                    if (situation.newFollower && situation.newFollower->after < -4.0f) continue;
+                    if (manual) { best = std::move(change); break; }
+                    const auto decision = MobilModel::evaluate(situation, m_mobilParameters);
+                    if (decision.accepted && std::isfinite(decision.incentive) && decision.incentive > bestScore)
+                    {
+                        bestScore = decision.incentive;
+                        best = std::move(change);
+                    }
+                }
+                if (best)
+                {
+                    v.laneChange = std::move(best);
+                    ++m_laneChangesStarted;
+                    if (manual) testUsed = true;
+                    // Publish both occupied lanes before evaluating another
+                    // candidate. Do not retain neighbor pointers across rebuild.
+                    occupancy = makeOccupancy();
+                }
+            }
+            if (test) m_lastTestAccepted = testUsed;
+        }
+
         // One owner per junction, including the time needed for the rear bumper
         // to clear the outgoing mouth. This is intentionally more conservative
         // than a full conflict matrix or priority/signalling system.
@@ -289,7 +456,7 @@ namespace ts
                     if (const auto* previous = network.getConnection(route.connections[v.laneIndex - 1]))
                         result.try_emplace(previous->nodeId, v.id);
                 }
-                if (v.laneIndex >= route.connections.size()) continue;
+                if (v.laneChange || v.laneIndex >= route.connections.size()) continue;
                 const auto* lane = network.getLane(route.lanes[v.laneIndex]);
                 const auto* link = network.getConnection(route.connections[v.laneIndex]);
                 const auto* next = network.getLane(route.lanes[v.laneIndex + 1]);
@@ -340,6 +507,13 @@ namespace ts
                 // optimistic prediction that the leading vehicle will move.
                 leader.travelLimit = std::min(leader.travelLimit, std::max(0.0f, gap - minClearance));
             };
+            if (v.laneChange)
+            {
+                const auto& targetId = v.laneChange->targetTrip.route.lanes.front();
+                if (const auto* ahead = firstAhead(occupancy, laneKey(targetId), v.distance, v.id))
+                    consider(ahead->distance-v.distance-(v.length+ahead->length)*0.5f,
+                        ahead->speed, std::max(v.driver.minimumGap, ahead->driver.minimumGap));
+            }
             while (index < route.lanes.size() && traversed < LookAhead)
             {
                 const bool onLane = part == VehiclePathPart::Lane;
@@ -364,7 +538,7 @@ namespace ts
                 {
                     // A leader just beyond our receiver can still occupy it.
                     const float gap = traversed + ahead->distance - local - (v.length + ahead->length) * 0.5f;
-                    consider(gap, ahead->speed, v.driver.minimumGap);
+                    consider(gap, ahead->speed, std::max(v.driver.minimumGap, ahead->driver.minimumGap));
                 }
                 if (finalLane) break;
                 traversed += std::max(0.0f, end - local);
@@ -389,8 +563,23 @@ namespace ts
             return leader;
         }
 
-        static Result advance(Vehicle& v, float remaining, const LaneNetwork& network)
+        Result advance(Vehicle& v, float remaining, const LaneNetwork& network)
         {
+            if (v.laneChange)
+            {
+                // A changing vehicle cannot reach a junction before completing
+                // the maneuver: the motion step is capped at its end distance.
+                v.distance += remaining;
+                if (v.distance >= v.laneChange->startDistance + v.laneChange->length - 0.0001f)
+                {
+                    v.trip = std::move(v.laneChange->targetTrip);
+                    v.laneIndex = 0;
+                    v.laneChange.reset();
+                    v.laneChangeCooldown = 4.0f;
+                    ++m_laneChangesCompleted;
+                }
+                return Result::Moving;
+            }
             const auto& route = v.trip.route;
             while (v.laneIndex < route.lanes.size())
             {
@@ -432,7 +621,8 @@ namespace ts
         template<class Arrival>
         void tick(float dt, const LaneNetwork& network, Arrival& arrival)
         {
-            const auto occupancy = makeOccupancy();
+            auto occupancy = makeOccupancy();
+            startLaneChanges(dt, network, occupancy);
             m_reservations = reserveJunctions(network, occupancy);
             std::vector<Motion> motions;
             motions.reserve(m_vehicles.size());
@@ -440,7 +630,12 @@ namespace ts
             for (const auto& v : m_vehicles)
             {
                 const auto leader = findLeader(v, network, occupancy);
-                const float target = targetDrivingSpeed(v, network);
+                float target = targetDrivingSpeed(v, network);
+                if (v.laneChange)
+                {
+                    const auto* lane = network.getLane(v.laneChange->targetTrip.route.lanes.front());
+                    if (lane) target = std::min(target, lane->speedLimit);
+                }
                 const float a = IntelligentDriverModel::acceleration(v.speed, target,
                     leader.gap, leader.speed, v.driver);
                 float nextSpeed = std::max(0.0f, v.speed + a * dt);
@@ -451,6 +646,12 @@ namespace ts
                     travel = leader.travelLimit;
                     // Hard safety guard may brake more strongly than IDM.
                     nextSpeed = std::min(nextSpeed, travel / dt);
+                }
+                if (v.laneChange)
+                {
+                    const float remaining = std::max(0.0f, v.laneChange->startDistance +
+                        v.laneChange->length - v.distance);
+                    travel = std::min(travel, remaining);
                 }
                 motions.push_back({nextSpeed, travel});
             }
@@ -467,6 +668,13 @@ namespace ts
             });
         }
 
+        LaneGraph m_laneChangeGraph;
+        MobilParameters m_mobilParameters{};
+        bool m_mobilEnabled = false;
+        bool m_testLaneChange = false;
+        bool m_lastTestAccepted = false;
+        std::uint64_t m_laneChangesStarted = 0;
+        std::uint64_t m_laneChangesCompleted = 0;
         Reservations m_reservations;
         std::vector<Vehicle> m_vehicles;
         VehicleId m_nextId = 1;

@@ -113,6 +113,13 @@ namespace ts
                 totalSpeed * 3.6f / static_cast<float>(vehicles.vehicles().size());
             ImGui::Text("Stopped: %zu | Mean speed: %.1f km/h", stopped, meanSpeed);
             ImGui::Text("Cancelled trips: %llu",static_cast<unsigned long long>(vehicles.cancelled()));
+            bool mobil = vehicles.mobilEnabled();
+            if (ImGui::Checkbox("Enable MOBIL (student model)", &mobil)) vehicles.setMobilEnabled(mobil);
+            if (ImGui::Button("Request test lane change")) vehicles.requestTestLaneChange();
+            ImGui::Text("Last test: %s", vehicles.lastTestAccepted() ? "Accepted" : "No eligible candidate / not run");
+            ImGui::Text("Lane changes: %llu started / %llu completed",
+                static_cast<unsigned long long>(vehicles.laneChangesStarted()),
+                static_cast<unsigned long long>(vehicles.laneChangesCompleted()));
             if (ImGui::Button("Clear vehicles")) vehicles.clear();
             ImGui::SameLine();
             if (ImGui::Button("Clear endpoints"))

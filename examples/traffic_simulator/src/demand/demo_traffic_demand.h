@@ -50,6 +50,9 @@ namespace ts
         {
             if (lane.samples.size() < 2 || !std::isfinite(lane.length) || lane.length <= 0.0f)
                 continue;
+            // Keep the original four entry streams and leave the adjacent
+            // lane available for controlled lane-change experiments.
+            if (lane.id.index != 0) continue;
             if (std::find(terminals.begin(), terminals.end(), lane.startNodeId) == terminals.end())
                 continue;
             const float inset = std::min(EndInset / lane.length, 0.25f);
