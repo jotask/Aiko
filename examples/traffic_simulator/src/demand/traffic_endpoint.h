@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lane/lane_network.h"
+
 #include <cstdint>
 
 namespace ts
@@ -13,6 +14,6 @@ namespace ts
         TrafficEndpointId id = 0;
         LaneId lane;
         float fraction = 0.0f;
-        bool enabled = true;
+        bool enabled   = true;
     };
 }

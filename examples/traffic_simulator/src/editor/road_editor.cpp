@@ -83,9 +83,7 @@ namespace ts
             return;
         }
 
-        if (m_settings.mode == RoadEditorMode::LaneConnections ||
-            m_settings.mode == RoadEditorMode::PlaceSpawner ||
-            m_settings.mode == RoadEditorMode::PlaceReceiver)
+        if (m_settings.mode == RoadEditorMode::LaneConnections || m_settings.mode == RoadEditorMode::PlaceSpawner || m_settings.mode == RoadEditorMode::PlaceReceiver)
         {
             return;
         }
@@ -629,9 +627,7 @@ namespace ts
     void RoadEditor::render(aiko::RenderContext& ctx, const RoadNetwork& network, const RoadLayout& layout)
     {
 
-        if (m_settings.mode == RoadEditorMode::LaneConnections ||
-            m_settings.mode == RoadEditorMode::PlaceSpawner ||
-            m_settings.mode == RoadEditorMode::PlaceReceiver)
+        if (m_settings.mode == RoadEditorMode::LaneConnections || m_settings.mode == RoadEditorMode::PlaceSpawner || m_settings.mode == RoadEditorMode::PlaceReceiver)
         {
             return;
         }

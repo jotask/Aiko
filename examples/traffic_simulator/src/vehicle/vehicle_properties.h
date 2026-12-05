@@ -4,14 +4,24 @@
 
 namespace ts
 {
-    enum class VehicleType { Car, Van, LightTruck };
-    enum class DriverStyle { Cautious, Normal, Assertive };
+    enum class VehicleType
+    {
+        Car,
+        Van,
+        LightTruck
+    };
+    enum class DriverStyle
+    {
+        Cautious,
+        Normal,
+        Assertive
+    };
 
     struct VehicleProperties
     {
         float length;
         float width;
-        float maximumSpeed; // m/s
+        float maximumSpeed;        // m/s
         float lateralAcceleration; // m/s^2
         DriverParameters driver;
     };
@@ -21,7 +31,8 @@ namespace ts
         VehicleProperties p{4.0f, 1.7f, 130.0f / 3.6f, 2.5f, {}};
         switch (type)
         {
-            case VehicleType::Car: break;
+            case VehicleType::Car:
+                break;
             case VehicleType::Van:
                 p = {5.2f, 1.9f, 110.0f / 3.6f, 2.0f, {1.3f, 2.2f, 8.0f, 1.6f, 2.2f}};
                 break;
@@ -37,7 +48,8 @@ namespace ts
                 p.driver.minimumGap *= 1.2f;
                 p.lateralAcceleration *= 0.8f;
                 break;
-            case DriverStyle::Normal: break;
+            case DriverStyle::Normal:
+                break;
             case DriverStyle::Assertive:
                 p.driver.acceleration *= 1.2f;
                 p.driver.timeHeadway *= 0.85f;

@@ -1,25 +1,24 @@
 #pragma once
 
-#include <tuple>
-#include "rendering/traffic_render_cache.h"
-#include "editor/traffic_endpoint_editor.h"
-#include "vehicle/vehicle_renderer.h"
-#include <chrono>
-#include "simulation/simulation_clock.h"
-
 #include "editor/lane_connection_editor.h"
 #include "editor/road_editor.h"
+#include "editor/traffic_endpoint_editor.h"
 #include "lane/lane_network.h"
 #include "navigation/route_inspector.h"
+#include "rendering/traffic_render_cache.h"
 #include "road/road_layout.h"
 #include "road/road_network.h"
 #include "road/road_renderer.h"
+#include "simulation/simulation_clock.h"
 #include "traffic/traffic_manager.h"
+#include "vehicle/vehicle_renderer.h"
 
 #include <layers/layer.h>
 
 #include <aiko_includes.h>
+#include <chrono>
 #include <cstdint>
+#include <tuple>
 
 namespace ts
 {

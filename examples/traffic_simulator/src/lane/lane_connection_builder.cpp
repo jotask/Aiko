@@ -368,13 +368,7 @@ namespace ts
             const JunctionConnections* stored = traffic.getJunction(junction.nodeId);
 
             const bool automatic = stored == nullptr || stored->automatic;
-            const auto contains = [](const auto& definitions, const LaneConnectionId& id)
-            {
-                return std::any_of(definitions.begin(), definitions.end(), [&](const auto& definition)
-                {
-                    return definition.id == id;
-                });
-            };
+            const auto contains  = [](const auto& definitions, const LaneConnectionId& id) { return std::any_of(definitions.begin(), definitions.end(), [&](const auto& definition) { return definition.id == id; }); };
 
             std::vector<const Lane*> incoming;
             std::vector<const Lane*> outgoing;
@@ -398,62 +392,63 @@ namespace ts
             }
 
             if (automatic)
-            for (const Lane* from: incoming)
-            {
-                const uint32_t incomingLaneCount = countDirectionalLanes(network, from->id);
-
-                for (const Lane* to: outgoing)
+                for (const Lane* from: incoming)
                 {
-                    if (from->id == to->id)
+                    const uint32_t incomingLaneCount = countDirectionalLanes(network, from->id);
+
+                    for (const Lane* to: outgoing)
                     {
-                        continue;
-                    }
+                        if (from->id == to->id)
+                        {
+                            continue;
+                        }
 
-                    const LaneConnectionId id{.from = from->id, .to = to->id};
-                    if (stored && (contains(stored->disabledOverrides, id) || contains(stored->enabledOverrides, id)))
-                        continue;
+                        const LaneConnectionId id{.from = from->id, .to = to->id};
+                        if (stored && (contains(stored->disabledOverrides, id) || contains(stored->enabledOverrides, id)))
+                            continue;
 
-                    const float angle = calculateTurnAngle(*from, *to);
+                        const float angle = calculateTurnAngle(*from, *to);
 
-                    if (!std::isfinite(angle))
-                    {
-                        continue;
-                    }
+                        if (!std::isfinite(angle))
+                        {
+                            continue;
+                        }
 
-                    const bool sameSegment = from->id.segmentId == to->id.segmentId;
+                        const bool sameSegment = from->id.segmentId == to->id.segmentId;
 
-                    const LaneTurnType type = sameSegment ? LaneTurnType::UTurn : classifyTurn(angle, settings);
+                        const LaneTurnType type = sameSegment ? LaneTurnType::UTurn : classifyTurn(angle, settings);
 
-                    if (!isTurnAllowed(type, settings))
-                    {
-                        continue;
-                    }
+                        if (!isTurnAllowed(type, settings))
+                        {
+                            continue;
+                        }
 
-                    const uint32_t outgoingLaneCount = countDirectionalLanes(network, to->id);
+                        const uint32_t outgoingLaneCount = countDirectionalLanes(network, to->id);
 
-                    if (!shouldConnect(*from, *to, incomingLaneCount, outgoingLaneCount, type))
-                    {
-                        continue;
-                    }
+                        if (!shouldConnect(*from, *to, incomingLaneCount, outgoingLaneCount, type))
+                        {
+                            continue;
+                        }
 
-                    auto connection = buildConnection(*from, *to, junction, type, angle, settings);
+                        auto connection = buildConnection(*from, *to, junction, type, angle, settings);
 
-                    if (connection)
-                    {
-                        network.addConnection(std::move(*connection));
+                        if (connection)
+                        {
+                            network.addConnection(std::move(*connection));
+                        }
                     }
                 }
-            }
 
             // Explicit additions bypass automatic turn selection, but still
             // use the existing manual geometry validation.
             if (stored)
             {
-                for (const auto& definition : stored->enabledOverrides)
+                for (const auto& definition: stored->enabledOverrides)
                 {
                     const auto* from = network.getLane(definition.id.from);
-                    const auto* to = network.getLane(definition.id.to);
-                    if (!from || !to) continue;
+                    const auto* to   = network.getLane(definition.id.to);
+                    if (!from || !to)
+                        continue;
                     if (auto connection = buildManualConnection(*from, *to, junction, settings))
                         network.addConnection(std::move(*connection));
                 }

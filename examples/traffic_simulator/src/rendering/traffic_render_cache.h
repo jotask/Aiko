@@ -1,8 +1,9 @@
 #pragma once
 
-#include <layers/contexts/render_context.h>
-#include <layers/contexts/primitive_batch.h>
 #include <intrumentor/profiler.h>
+#include <layers/contexts/primitive_batch.h>
+#include <layers/contexts/render_context.h>
+
 #include <optional>
 #include <utility>
 
@@ -23,6 +24,7 @@ namespace ts
             }
             ctx.drawPrimitiveBatch(m_batch);
         }
+
     private:
         std::optional<Key> m_key;
         aiko::PrimitiveBatch m_batch;
@@ -39,6 +41,7 @@ namespace ts
             ctx.capturePrimitives(m_batch, std::forward<Build>(build));
             ctx.drawPrimitiveBatch(m_batch);
         }
+
     private:
         aiko::PrimitiveBatch m_batch;
     };

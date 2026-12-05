@@ -11,20 +11,35 @@ namespace ts
     class SimulationClock
     {
     public:
-        static constexpr double StepSeconds = 1.0 / 20.0;
+        static constexpr double StepSeconds        = 1.0 / 20.0;
         static constexpr unsigned MaxTicksPerFrame = 20;
-        static constexpr double MaxFrameSeconds = 0.25;
+        static constexpr double MaxFrameSeconds    = 0.25;
 
-        void requestStep() { m_stepRequested = true; }
-        std::uint64_t ticks() const { return m_ticks; }
-        double simulatedSeconds() const { return m_ticks * StepSeconds; }
-        double droppedSeconds() const { return m_droppedSeconds; }
-        unsigned lastFrameTicks() const { return m_lastFrameTicks; }
+        void requestStep()
+        {
+            m_stepRequested = true;
+        }
+        std::uint64_t ticks() const
+        {
+            return m_ticks;
+        }
+        double simulatedSeconds() const
+        {
+            return m_ticks * StepSeconds;
+        }
+        double droppedSeconds() const
+        {
+            return m_droppedSeconds;
+        }
+        unsigned lastFrameTicks() const
+        {
+            return m_lastFrameTicks;
+        }
 
         template<class Tick>
         void advance(double elapsed, bool paused, float timeScale, Tick&& tick)
         {
-            m_lastFrameTicks = 0;
+            m_lastFrameTicks   = 0;
             const auto runTick = [&]()
             {
                 tick(static_cast<float>(StepSeconds));
@@ -35,7 +50,8 @@ namespace ts
             if (paused)
             {
                 m_wasPaused = true;
-                if (m_stepRequested) runTick();
+                if (m_stepRequested)
+                    runTick();
                 m_stepRequested = false;
                 return;
             }
@@ -47,10 +63,10 @@ namespace ts
                 m_wasPaused = false;
                 return;
             }
-            if (!std::isfinite(elapsed) || elapsed <= 0.0 ||
-                !std::isfinite(timeScale) || timeScale <= 0.0f) return;
+            if (!std::isfinite(elapsed) || elapsed <= 0.0 || !std::isfinite(timeScale) || timeScale <= 0.0f)
+                return;
 
-            const double scale = std::clamp(static_cast<double>(timeScale), 0.25, 4.0);
+            const double scale    = std::clamp(static_cast<double>(timeScale), 0.25, 4.0);
             const double accepted = std::min(elapsed, MaxFrameSeconds);
             m_droppedSeconds += (elapsed - accepted) * scale;
             m_accumulator += accepted * scale;
@@ -70,11 +86,11 @@ namespace ts
         }
 
     private:
-        double m_accumulator = 0.0;
-        double m_droppedSeconds = 0.0;
-        std::uint64_t m_ticks = 0;
+        double m_accumulator      = 0.0;
+        double m_droppedSeconds   = 0.0;
+        std::uint64_t m_ticks     = 0;
         unsigned m_lastFrameTicks = 0;
-        bool m_stepRequested = false;
-        bool m_wasPaused = false;
+        bool m_stepRequested      = false;
+        bool m_wasPaused          = false;
     };
 }
