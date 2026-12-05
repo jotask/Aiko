@@ -19,7 +19,7 @@ namespace ts
         float dragThresholdPixels  = 3.0f;
 
         float gridSize             = 1.0f;
-        float gridExtent           = 50.0f;
+        float gridExtent           = 150.0f;
         uint32_t majorGridInterval = 5;
         bool showGridAxes          = true;
         bool showGrid              = true;
@@ -45,9 +45,9 @@ namespace ts
         bool showCurveHandles               = true;
         float controlHandlePickRadiusPixels = 12.0f;
 
-        bool showLaneNetwork = true;
+        bool showLaneNetwork = false;
 
-        bool showLaneConnections = true;
+        bool showLaneConnections = false;
         LaneConnectionSettings laneConnectionSettings;
     };
 

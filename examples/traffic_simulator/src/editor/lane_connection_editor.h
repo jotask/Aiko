@@ -27,7 +27,11 @@ namespace ts
 
         void render(aiko::RenderContext& ctx, const RoadNetwork& roads, const RoadLayout& layout, const LaneNetwork& lanes, const TrafficManager& traffic, const LaneConnectionSettings& settings) const;
 
-        void renderImgui(const LaneNetwork& lanes, TrafficManager& traffic);
+        void renderPanel(const LaneNetwork& lanes, TrafficManager& traffic);
+        NodeId selectedJunction() const
+        {
+            return m_selectedJunctionId;
+        }
 
         void clearSelection();
 

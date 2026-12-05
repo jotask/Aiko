@@ -5,14 +5,14 @@
 #include "intelligent_driver_model.h"
 #include "junction_approach_model.h"
 #include "junction_conflict_matrix.h"
-#include "road_continuation_model.h"
 #include "junction_flow_model.h"
-#include "traffic_flow_policy.h"
 #include "junction_right_of_way.h"
 #include "junction_traffic_rules.h"
 #include "mobil_model.h"
 #include "navigation/lane_sampler.h"
 #include "navigation/network_edit_reconciliation.h"
+#include "road_continuation_model.h"
+#include "traffic_flow_policy.h"
 #include "vehicle.h"
 
 #include <algorithm>
@@ -52,7 +52,8 @@ namespace ts
             std::size_t count = 0;
             for (const auto& [node, grants]: m_reservations)
             {
-                if (!isFreeContinuation(node)) count += grants.size();
+                if (!isFreeContinuation(node))
+                    count += grants.size();
             }
             return count;
         }
@@ -83,18 +84,14 @@ namespace ts
         }
         bool isFreeContinuation(NodeId node) const
         {
-            if (!m_roadContinuations.contains(node) || signalEnabled(node)) return false;
-            const auto hasControl=[node](const auto& controls)
-            {
-                return std::any_of(controls.begin(),controls.end(),[node](const auto& entry)
-                { return std::get<0>(entry.first)==node; });
-            };
+            if (!m_roadContinuations.contains(node) || signalEnabled(node))
+                return false;
+            const auto hasControl = [node](const auto& controls) { return std::any_of(controls.begin(), controls.end(), [node](const auto& entry) { return std::get<0>(entry.first) == node; }); };
             return !hasControl(m_approachSigns);
         }
         std::size_t freeContinuationCount() const
         {
-            return static_cast<std::size_t>(std::count_if(m_roadContinuations.nodes().begin(),
-                m_roadContinuations.nodes().end(),[this](NodeId node){return isFreeContinuation(node);}));
+            return static_cast<std::size_t>(std::count_if(m_roadContinuations.nodes().begin(), m_roadContinuations.nodes().end(), [this](NodeId node) { return isFreeContinuation(node); }));
         }
         bool gapAcceptanceEnabled() const
         {
@@ -301,7 +298,7 @@ namespace ts
             m_conflictMatrix.rebuild(next, maxLength, maxWidth, StopLineMargin);
             // Keep short intermediate lanes on controlled traversal: their
             // front/rear occupancy may span more than one node in one tick.
-            m_roadContinuations.rebuild(next,m_conflictMatrix,maxLength+4.0f);
+            m_roadContinuations.rebuild(next, m_conflictMatrix, maxLength + 4.0f);
             const auto oldSize = m_vehicles.size();
             std::erase_if(m_vehicles,
                           [&](Vehicle& v)
@@ -548,7 +545,7 @@ namespace ts
             float length;
             float desiredSpeed;
             DriverParameters driver;
-            bool rearGhost=false;
+            bool rearGhost = false;
         };
         using Occupancy = std::map<PathKey, std::vector<Occupant>>;
         struct JunctionGrant
@@ -581,85 +578,96 @@ namespace ts
         template<class Visit>
         static void walkUpcoming(const Vehicle& v, const LaneNetwork& network, float horizon, Visit&& visit)
         {
-            const auto& route=v.trip.route;
-            auto index=v.laneIndex;
-            float distance=0.0f;
-            if (v.part==VehiclePathPart::Connection)
+            const auto& route = v.trip.route;
+            auto index        = v.laneIndex;
+            float distance    = 0.0f;
+            if (v.part == VehiclePathPart::Connection)
             {
-                if (index>=route.connections.size()) return;
-                const auto* link=network.getConnection(route.connections[index]);
-                if (!link) return;
-                distance=std::max(0.0f,link->length-v.distance);
+                if (index >= route.connections.size())
+                    return;
+                const auto* link = network.getConnection(route.connections[index]);
+                if (!link)
+                    return;
+                distance = std::max(0.0f, link->length - v.distance);
                 ++index;
             }
-            for (; index<route.connections.size(); ++index)
+            for (; index < route.connections.size(); ++index)
             {
-                const auto* lane=network.getLane(route.lanes[index]);
-                const auto* link=network.getConnection(route.connections[index]);
-                const auto* next=network.getLane(route.lanes[index+1]);
-                if (!lane || !link || !next) return;
-                const float local=v.part==VehiclePathPart::Lane && index==v.laneIndex ? v.distance : 0.0f;
-                distance+=std::max(0.0f,lane->length-local);
-                if (distance>horizon || !visit(index,*lane,*link,*next,distance)) return;
-                distance+=link->length;
+                const auto* lane = network.getLane(route.lanes[index]);
+                const auto* link = network.getConnection(route.connections[index]);
+                const auto* next = network.getLane(route.lanes[index + 1]);
+                if (!lane || !link || !next)
+                    return;
+                const float local = v.part == VehiclePathPart::Lane && index == v.laneIndex ? v.distance : 0.0f;
+                distance += std::max(0.0f, lane->length - local);
+                if (distance > horizon || !visit(index, *lane, *link, *next, distance))
+                    return;
+                distance += link->length;
             }
         }
 
         // Distance of the vehicle centre beyond earlier path ends. Preserve
         // physical rear occupancy even across very short intermediate paths.
         template<class Visit>
-        static void walkBehind(const Vehicle& v,const LaneNetwork& network,float horizon,Visit&& visit)
+        static void walkBehind(const Vehicle& v, const LaneNetwork& network, float horizon, Visit&& visit)
         {
-            const auto& route=v.trip.route;
-            std::size_t index=v.laneIndex;
-            auto part=v.part;
-            float past=v.distance;
-            while (past<=horizon)
+            const auto& route = v.trip.route;
+            std::size_t index = v.laneIndex;
+            auto part         = v.part;
+            float past        = v.distance;
+            while (past <= horizon)
             {
-                if (part==VehiclePathPart::Lane)
+                if (part == VehiclePathPart::Lane)
                 {
-                    if (index==0) break;
+                    if (index == 0)
+                        break;
                     --index;
-                    const auto* link=network.getConnection(route.connections[index]);
-                    if (!link) break;
-                    visit(connectionKey(link->id),link,past,link->length);
-                    past+=link->length;
-                    part=VehiclePathPart::Connection;
+                    const auto* link = network.getConnection(route.connections[index]);
+                    if (!link)
+                        break;
+                    visit(connectionKey(link->id), link, past, link->length);
+                    past += link->length;
+                    part = VehiclePathPart::Connection;
                 }
                 else
                 {
-                    const auto* lane=network.getLane(route.lanes[index]);
-                    if (!lane) break;
-                    visit(laneKey(lane->id),static_cast<const LaneConnection*>(nullptr),past,lane->length);
-                    past+=lane->length;
-                    part=VehiclePathPart::Lane;
+                    const auto* lane = network.getLane(route.lanes[index]);
+                    if (!lane)
+                        break;
+                    visit(laneKey(lane->id), static_cast<const LaneConnection*>(nullptr), past, lane->length);
+                    past += lane->length;
+                    part = VehiclePathPart::Lane;
                 }
             }
         }
 
         // Same movement is a longitudinal car-following problem. Distinct
         // movements (including forks/merges) retain the swept conflict matrix.
-        bool admissionConflict(NodeId node,const LaneConnectionId& a,const LaneConnectionId& b) const
+        bool admissionConflict(NodeId node, const LaneConnectionId& a, const LaneConnectionId& b) const
         {
-            if (a==b && m_conflictMatrix.validMovement(node,a)) return false;
-            return m_conflictMatrix.conflicts(node,a,b);
+            if (a == b && m_conflictMatrix.validMovement(node, a))
+                return false;
+            return m_conflictMatrix.conflicts(node, a, b);
         }
 
-        const Occupant* approachLeader(const Vehicle& v,const LaneNetwork& network,
-            const Occupancy& occupancy,std::size_t targetIndex) const
+        const Occupant* approachLeader(const Vehicle& v, const LaneNetwork& network, const Occupancy& occupancy, std::size_t targetIndex) const
         {
-            const auto& route=v.trip.route;
-            for (std::size_t i=v.laneIndex;i<=targetIndex;++i)
+            const auto& route = v.trip.route;
+            for (std::size_t i = v.laneIndex; i <= targetIndex; ++i)
             {
-                if (i!=v.laneIndex || v.part==VehiclePathPart::Lane)
+                if (i != v.laneIndex || v.part == VehiclePathPart::Lane)
                 {
-                    const float local=i==v.laneIndex?v.distance:0.0f;
-                    if (const auto* ahead=firstAhead(occupancy,laneKey(route.lanes[i]),local,v.id,false)) return ahead;
+                    const float local = i == v.laneIndex ? v.distance : 0.0f;
+                    if (const auto* ahead = firstAhead(occupancy, laneKey(route.lanes[i]), local, v.id, false))
+                        return ahead;
                 }
-                if (i==targetIndex) break;
-                const float local=i==v.laneIndex && v.part==VehiclePathPart::Connection?v.distance:0.0f;
-                if (!network.getConnection(route.connections[i])) break;
-                if (const auto* ahead=firstAhead(occupancy,connectionKey(route.connections[i]),local,v.id,false)) return ahead;
+                if (i == targetIndex)
+                    break;
+                const float local = i == v.laneIndex && v.part == VehiclePathPart::Connection ? v.distance : 0.0f;
+                if (!network.getConnection(route.connections[i]))
+                    break;
+                if (const auto* ahead = firstAhead(occupancy, connectionKey(route.connections[i]), local, v.id, false))
+                    return ahead;
             }
             return nullptr;
         }
@@ -672,12 +680,14 @@ namespace ts
                 const auto path = v.part == VehiclePathPart::Lane ? laneKey(v.trip.route.lanes[v.laneIndex]) : connectionKey(v.trip.route.connections[v.laneIndex]);
                 const Occupant car{v.id, v.distance, v.speed, v.length, v.desiredSpeed, v.driver};
                 result[path].push_back(car);
-                walkBehind(v,network,v.length*0.5f+StopLineMargin+4.0f,
-                    [&](const PathKey& prior,const LaneConnection*,float past,float length)
-                    {
-                        auto ghost=car; ghost.distance=length+past; ghost.rearGhost=true;
-                        result[prior].push_back(ghost);
-                    });
+                walkBehind(v, network, v.length * 0.5f + StopLineMargin + 4.0f,
+                           [&](const PathKey& prior, const LaneConnection*, float past, float length)
+                           {
+                               auto ghost      = car;
+                               ghost.distance  = length + past;
+                               ghost.rearGhost = true;
+                               result[prior].push_back(ghost);
+                           });
                 if (v.laneChange)
                     result[laneKey(v.laneChange->targetTrip.route.lanes.front())].push_back(car);
             }
@@ -689,14 +699,14 @@ namespace ts
             return result;
         }
 
-        static const Occupant* firstAhead(const Occupancy& occupancy, const PathKey& path, float distance, VehicleId self, bool includeGhosts=true)
+        static const Occupant* firstAhead(const Occupancy& occupancy, const PathKey& path, float distance, VehicleId self, bool includeGhosts = true)
         {
-            const auto it=occupancy.find(path);
+            const auto it = occupancy.find(path);
             if (it == occupancy.end())
                 return nullptr;
             const auto& cars = it->second;
             auto car         = std::lower_bound(cars.begin(), cars.end(), distance, [](const Occupant& a, float d) { return a.distance < d; });
-            while (car != cars.end() && (car->id==self || (!includeGhosts && car->rearGhost)))
+            while (car != cars.end() && (car->id == self || (!includeGhosts && car->rearGhost)))
                 ++car;
             return car == cars.end() ? nullptr : &*car;
         }
@@ -715,7 +725,8 @@ namespace ts
                 return result;
             for (const auto& car: it->second)
             {
-                if (car.id==self || car.rearGhost) continue;
+                if (car.id == self || car.rearGhost)
+                    continue;
                 if (car.distance < distance)
                     result.behind = &car;
                 else
@@ -882,11 +893,10 @@ namespace ts
 
         // A forecast is advisory. Only the exact conflict-free grant can
         // authorize crossing the protected stop line.
-        JunctionApproachInput routeApproachInput(const Vehicle& v,float distance,const LaneNetwork& network) const
+        JunctionApproachInput routeApproachInput(const Vehicle& v, float distance, const LaneNetwork& network) const
         {
-            distance=std::max(0.0f,distance);
-            return {distance,std::max(0.0f,distance-v.length*0.5f-StopLineMargin),v.speed,
-                targetDrivingSpeed(v,network,[this](NodeId node){return isFreeContinuation(node);}),v.driver.acceleration,v.driver.comfortableBraking};
+            distance = std::max(0.0f, distance);
+            return {distance, std::max(0.0f, distance - v.length * 0.5f - StopLineMargin), v.speed, targetDrivingSpeed(v, network, [this](NodeId node) {return isFreeContinuation(node); }), v.driver.acceleration, v.driver.comfortableBraking};
         }
 
         struct ClearanceForecast
@@ -908,7 +918,8 @@ namespace ts
                 owners.emplace(v.id, &v);
             for (const auto& [node, grants]: m_reservations)
             {
-                if (isFreeContinuation(node)) continue;
+                if (isFreeContinuation(node))
+                    continue;
                 for (const auto& g: grants)
                 {
                     float seconds    = JunctionApproachModel::Unknown;
@@ -919,22 +930,29 @@ namespace ts
                         const auto& v     = *it->second;
                         const auto& route = v.trip.route;
                         const float rear  = v.length * 0.5f + StopLineMargin;
-                        float remaining=-1.0f;
-                        if (v.part==VehiclePathPart::Connection && route.connections[v.laneIndex]==g.movement)
-                            remaining=link->length-v.distance+rear;
-                        if (remaining<0.0f)
-                            walkBehind(v,network,rear,[&](const auto&,const LaneConnection* prior,float past,float)
-                            { if (prior && prior->id==g.movement) remaining=std::max(0.0f,rear-past); });
-                        if (remaining<0.0f)
-                            walkUpcoming(v,network,m_approachParameters.maximumRequestDistance,[&](std::size_t,const Lane&,const LaneConnection& upcoming,const Lane&,float distance)
-                            {
-                                if (upcoming.id!=g.movement) return true;
-                                remaining=distance+upcoming.length+rear; return false;
-                            });
+                        float remaining   = -1.0f;
+                        if (v.part == VehiclePathPart::Connection && route.connections[v.laneIndex] == g.movement)
+                            remaining = link->length - v.distance + rear;
+                        if (remaining < 0.0f)
+                            walkBehind(v, network, rear,
+                                       [&](const auto&, const LaneConnection* prior, float past, float)
+                                       {
+                                           if (prior && prior->id == g.movement)
+                                               remaining = std::max(0.0f, rear - past);
+                                       });
+                        if (remaining < 0.0f)
+                            walkUpcoming(v, network, m_approachParameters.maximumRequestDistance,
+                                         [&](std::size_t, const Lane&, const LaneConnection& upcoming, const Lane&, float distance)
+                                         {
+                                             if (upcoming.id != g.movement)
+                                                 return true;
+                                             remaining = distance + upcoming.length + rear;
+                                             return false;
+                                         });
                         if (remaining >= 0.0f && v.speed > 0.15f)
                         {
                             const float turnLimit     = link->turnType == LaneTurnType::Straight ? 50.0f / 3.6f : 20.0f / 3.6f;
-                            const float crossingSpeed = std::min({v.speed, turnLimit, targetDrivingSpeed(v,network,[this](NodeId node){return isFreeContinuation(node);})});
+                            const float crossingSpeed = std::min({v.speed, turnLimit, targetDrivingSpeed(v, network, [this](NodeId node) { return isFreeContinuation(node); })});
                             const float estimate      = JunctionApproachModel::clearanceTime({remaining, v.speed, crossingSpeed});
                             if (std::isfinite(estimate) && estimate >= 0.0f)
                                 seconds = estimate;
@@ -954,7 +972,7 @@ namespace ts
             bool found    = false;
             for (const auto& f: group->second)
             {
-                if (f.vehicle == self || !admissionConflict(node,movement,f.movement))
+                if (f.vehicle == self || !admissionConflict(node, movement, f.movement))
                     continue;
                 found = true;
                 if (!std::isfinite(f.seconds))
@@ -981,8 +999,8 @@ namespace ts
                 JunctionGrant grant;
                 float distance;
                 RightOfWayRequest priority;
-                bool mayRevoke=false;
-                VehicleId preceding=0;
+                bool mayRevoke      = false;
+                VehicleId preceding = 0;
             };
             std::vector<Request> requests;
             const auto protect = [&](NodeId node, const LaneConnectionId& movement, VehicleId id)
@@ -992,130 +1010,160 @@ namespace ts
             };
             const auto compatible = [&](const Request& request)
             {
-                if (request.preceding && !hasGrant(result,request.node,request.grant.movement,request.preceding)) return false;
+                if (request.preceding && !hasGrant(result, request.node, request.grant.movement, request.preceding))
+                    return false;
                 const auto it = result.find(request.node);
                 if (it == result.end())
                     return true;
                 for (const auto& g: it->second)
-                    if (g.vehicle != request.grant.vehicle && admissionConflict(request.node,g.movement,request.grant.movement))
+                    if (g.vehicle != request.grant.vehicle && admissionConflict(request.node, g.movement, request.grant.movement))
                         return false;
                 return true;
             };
             // Install all physical occupancy before any speculative decision.
             // A short lane may leave a vehicle spanning more than two nodes.
-            for (const auto& v:m_vehicles)
+            for (const auto& v: m_vehicles)
             {
-                auto& d=m_diagnostics[v.id];
-                d.junction=JunctionDecision::None;
-                const auto& route=v.trip.route;
-                const float rear=v.length*0.5f+StopLineMargin;
-                if (v.part==VehiclePathPart::Connection)
+                auto& d           = m_diagnostics[v.id];
+                d.junction        = JunctionDecision::None;
+                const auto& route = v.trip.route;
+                const float rear  = v.length * 0.5f + StopLineMargin;
+                if (v.part == VehiclePathPart::Connection)
                 {
-                    if (const auto* link=network.getConnection(route.connections[v.laneIndex]))
+                    if (const auto* link = network.getConnection(route.connections[v.laneIndex]))
                     {
-                        protect(link->nodeId,link->id,v.id);
-                        d.junction=isFreeContinuation(link->nodeId)?JunctionDecision::Continuation:JunctionDecision::Crossing;
+                        protect(link->nodeId, link->id, v.id);
+                        d.junction = isFreeContinuation(link->nodeId) ? JunctionDecision::Continuation : JunctionDecision::Crossing;
                     }
                 }
-                walkBehind(v,network,rear,[&](const auto&,const LaneConnection* link,float,float)
-                { if (link) protect(link->nodeId,link->id,v.id); });
-                const float reach=std::max(0.0f,v.speed)*MaxStep+0.5f*std::max(0.0f,v.driver.acceleration)*MaxStep*MaxStep+0.01f;
+                walkBehind(v, network, rear,
+                           [&](const auto&, const LaneConnection* link, float, float)
+                           {
+                               if (link)
+                                   protect(link->nodeId, link->id, v.id);
+                           });
+                const float reach = std::max(0.0f, v.speed) * MaxStep + 0.5f * std::max(0.0f, v.driver.acceleration) * MaxStep * MaxStep + 0.01f;
                 if (!v.laneChange)
-                    walkUpcoming(v,network,rear+reach,[&](std::size_t,const Lane&,const LaneConnection& link,const Lane&,float distance)
-                    {
-                        if (isFreeContinuation(link.nodeId) ||
-                            (distance<=rear && hasGrant(m_reservations,link.nodeId,link.id,v.id)))
-                        { protect(link.nodeId,link.id,v.id); return true; }
-                        return false;
-                    });
+                    walkUpcoming(v, network, rear + reach,
+                                 [&](std::size_t, const Lane&, const LaneConnection& link, const Lane&, float distance)
+                                 {
+                                     if (isFreeContinuation(link.nodeId) || (distance <= rear && hasGrant(m_reservations, link.nodeId, link.id, v.id)))
+                                     {
+                                         protect(link.nodeId, link.id, v.id);
+                                         return true;
+                                     }
+                                     return false;
+                                 });
             }
 
             // Explicit priority traffic can be visible on upstream segments,
             // not merely after its centre enters the final approach lane.
             // This is a forecast only; it can never authorize a conflicting entry.
-            struct Intent { LaneConnectionId movement; VehicleId vehicle; float eta; };
-            std::map<NodeId,std::vector<Intent>> priorityIntents;
-            if (m_rightOfWayEnabled && m_predictiveApproachEnabled)
-                for (const auto& v:m_vehicles)
-                {
-                    if (v.laneChange) continue;
-                    walkUpcoming(v,network,m_approachParameters.maximumRequestDistance,[&](std::size_t,const Lane& lane,const LaneConnection& link,const Lane& next,float distance)
-                    {
-                        if (isFreeContinuation(link.nodeId)) return true;
-                        // Never predict circulating priority from a car still
-                        // waiting to ENTER the roundabout at an earlier yield.
-                        // Past an unresolved controlled movement its arrival is
-                        // unknown, not an approaching priority vehicle.
-                        if (hasGrant(result,link.nodeId,link.id,v.id)) return true;
-                        if (!signalEnabled(link.nodeId) &&
-                            approachSign(link.nodeId,lane.id)==JunctionSign::None &&
-                            approachPriority(link.nodeId,lane.id)==ApproachPriority::Priority &&
-                            TrafficFlowPolicy::forecastRelevant(v.speed,distance))
-                        {
-                            const auto* ahead=firstAhead(occupancy,laneKey(next.id),0.0f,v.id);
-                            const bool blocked=ahead && ahead->speed<0.5f && ahead->distance<
-                                v.length+ahead->length*0.5f+std::max(v.driver.minimumGap,ahead->driver.minimumGap)+StopLineMargin;
-                            if (!blocked)
-                            {
-                                auto input=routeApproachInput(v,distance,network);
-                                input.desiredSpeed=std::max(input.desiredSpeed,input.speed);
-                                const float eta=JunctionApproachModel::arrivalTime(input);
-                                if (std::isfinite(eta) && eta<=TrafficFlowPolicy::PriorityHorizonSeconds)
-                                    priorityIntents[link.nodeId].push_back({link.id,v.id,eta});
-                            }
-                        }
-                        return false;
-                    });
-                }
-            for (const auto& v:m_vehicles)
+            struct Intent
             {
-                auto& diagnostic=m_diagnostics[v.id];
-                if (v.laneChange) { diagnostic.junction=JunctionDecision::LaneChanging; continue; }
-                const Lane* lane=nullptr;
-                const LaneConnection* link=nullptr;
-                const Lane* next=nullptr;
-                std::size_t approachIndex=0;
-                float distance=0.0f;
-                const float horizonLimit=m_predictiveApproachEnabled?m_approachParameters.maximumRequestDistance:RequestDistance;
-                walkUpcoming(v,network,horizonLimit,[&](std::size_t index,const Lane& from,const LaneConnection& movement,const Lane& to,float remaining)
+                LaneConnectionId movement;
+                VehicleId vehicle;
+                float eta;
+            };
+            std::map<NodeId, std::vector<Intent>> priorityIntents;
+            if (m_rightOfWayEnabled && m_predictiveApproachEnabled)
+                for (const auto& v: m_vehicles)
                 {
-                    if (isFreeContinuation(movement.nodeId))
-                    {
-                        if (diagnostic.junction==JunctionDecision::None) diagnostic.junction=JunctionDecision::Continuation;
-                        return true;
-                    }
-                    // If the nose is already committed to the first movement,
-                    // prepare the following controlled node without releasing it.
-                    if (hasGrant(result,movement.nodeId,movement.id,v.id)) return true;
-                    lane=&from; link=&movement; next=&to; approachIndex=index; distance=remaining;
-                    return false;
-                });
-                if (!lane || !link || !next) continue;
-                diagnostic.junction=JunctionDecision::BeyondRequestHorizon;
-                const auto input=routeApproachInput(v,distance,network);
-                float eta=JunctionApproachModel::arrivalTime(input);
-                if (!std::isfinite(eta)||eta<0.0f) eta=JunctionApproachModel::Unknown;
-                float horizon=RequestDistance;
+                    if (v.laneChange)
+                        continue;
+                    walkUpcoming(v, network, m_approachParameters.maximumRequestDistance,
+                                 [&](std::size_t, const Lane& lane, const LaneConnection& link, const Lane& next, float distance)
+                                 {
+                                     if (isFreeContinuation(link.nodeId))
+                                         return true;
+                                     // Never predict circulating priority from a car still
+                                     // waiting to ENTER the roundabout at an earlier yield.
+                                     // Past an unresolved controlled movement its arrival is
+                                     // unknown, not an approaching priority vehicle.
+                                     if (hasGrant(result, link.nodeId, link.id, v.id))
+                                         return true;
+                                     if (!signalEnabled(link.nodeId) && approachSign(link.nodeId, lane.id) == JunctionSign::None && approachPriority(link.nodeId, lane.id) == ApproachPriority::Priority && TrafficFlowPolicy::forecastRelevant(v.speed, distance))
+                                     {
+                                         const auto* ahead  = firstAhead(occupancy, laneKey(next.id), 0.0f, v.id);
+                                         const bool blocked = ahead && ahead->speed < 0.5f && ahead->distance < v.length + ahead->length * 0.5f + std::max(v.driver.minimumGap, ahead->driver.minimumGap) + StopLineMargin;
+                                         if (!blocked)
+                                         {
+                                             auto input         = routeApproachInput(v, distance, network);
+                                             input.desiredSpeed = std::max(input.desiredSpeed, input.speed);
+                                             const float eta    = JunctionApproachModel::arrivalTime(input);
+                                             if (std::isfinite(eta) && eta <= TrafficFlowPolicy::PriorityHorizonSeconds)
+                                                 priorityIntents[link.nodeId].push_back({link.id, v.id, eta});
+                                         }
+                                     }
+                                     return false;
+                                 });
+                }
+            for (const auto& v: m_vehicles)
+            {
+                auto& diagnostic = m_diagnostics[v.id];
+                if (v.laneChange)
+                {
+                    diagnostic.junction = JunctionDecision::LaneChanging;
+                    continue;
+                }
+                const Lane* lane           = nullptr;
+                const LaneConnection* link = nullptr;
+                const Lane* next           = nullptr;
+                std::size_t approachIndex  = 0;
+                float distance             = 0.0f;
+                const float horizonLimit   = m_predictiveApproachEnabled ? m_approachParameters.maximumRequestDistance : RequestDistance;
+                walkUpcoming(v, network, horizonLimit,
+                             [&](std::size_t index, const Lane& from, const LaneConnection& movement, const Lane& to, float remaining)
+                             {
+                                 if (isFreeContinuation(movement.nodeId))
+                                 {
+                                     if (diagnostic.junction == JunctionDecision::None)
+                                         diagnostic.junction = JunctionDecision::Continuation;
+                                     return true;
+                                 }
+                                 // If the nose is already committed to the first movement,
+                                 // prepare the following controlled node without releasing it.
+                                 if (hasGrant(result, movement.nodeId, movement.id, v.id))
+                                     return true;
+                                 lane          = &from;
+                                 link          = &movement;
+                                 next          = &to;
+                                 approachIndex = index;
+                                 distance      = remaining;
+                                 return false;
+                             });
+                if (!lane || !link || !next)
+                    continue;
+                diagnostic.junction = JunctionDecision::BeyondRequestHorizon;
+                const auto input    = routeApproachInput(v, distance, network);
+                float eta           = JunctionApproachModel::arrivalTime(input);
+                if (!std::isfinite(eta) || eta < 0.0f)
+                    eta = JunctionApproachModel::Unknown;
+                float horizon = RequestDistance;
                 if (m_predictiveApproachEnabled)
                 {
-                    const float prediction=JunctionApproachModel::requestDistance(input,m_approachParameters);
-                    if (std::isfinite(prediction)) horizon=std::clamp(prediction,RequestDistance,m_approachParameters.maximumRequestDistance);
+                    const float prediction = JunctionApproachModel::requestDistance(input, m_approachParameters);
+                    if (std::isfinite(prediction))
+                        horizon = std::clamp(prediction, RequestDistance, m_approachParameters.maximumRequestDistance);
                     // A near-term arrival should not need to be almost stopped
                     // before requesting permission. Bound speculative holding time.
-                    horizon=std::min(horizonLimit,std::max(horizon,v.speed*2.0f+v.length));
-                    if (distance>RequestDistance && eta>m_approachParameters.maximumGrantLeadTime) continue;
+                    horizon = std::min(horizonLimit, std::max(horizon, v.speed * 2.0f + v.length));
+                    if (distance > RequestDistance && eta > m_approachParameters.maximumGrantLeadTime)
+                        continue;
                 }
-                if (distance>horizon) continue;
-                VehicleId preceding=0;
-                if (const auto* ahead=approachLeader(v,network,occupancy,approachIndex))
+                if (distance > horizon)
+                    continue;
+                VehicleId preceding = 0;
+                if (const auto* ahead = approachLeader(v, network, occupancy, approachIndex))
                 {
                     // A follower may use the same validated movement, but must
                     // never reserve a different path in front of its leader.
-                    if (!m_conflictMatrix.validMovement(link->nodeId,link->id) ||
-                        (!hasGrant(m_reservations,link->nodeId,link->id,ahead->id) &&
-                         !hasGrant(result,link->nodeId,link->id,ahead->id)))
-                    { diagnostic.junction=JunctionDecision::FollowingApproach; continue; }
-                    preceding=ahead->id;
+                    if (!m_conflictMatrix.validMovement(link->nodeId, link->id) || (!hasGrant(m_reservations, link->nodeId, link->id, ahead->id) && !hasGrant(result, link->nodeId, link->id, ahead->id)))
+                    {
+                        diagnostic.junction = JunctionDecision::FollowingApproach;
+                        continue;
+                    }
+                    preceding = ahead->id;
                 }
                 const bool signalled = signalEnabled(link->nodeId);
                 const auto sign      = signalled ? JunctionSign::None : approachSign(link->nodeId, lane->id);
@@ -1126,9 +1174,11 @@ namespace ts
                         progress = it->second.progress;
                     // IDM stops at its minimum gap from a virtual leader.
                     // Accept that position rather than requiring exact zero gap.
-                    const bool onApproach=v.part==VehiclePathPart::Lane && v.laneIndex==approachIndex;
-                    if (!onApproach) progress=JunctionStopProgress{};
-                    else progress=JunctionTrafficRules::updateStop(progress,v.speed,input.stopDistance, std::max(0.5f, v.driver.minimumGap + 0.5f), dt);
+                    const bool onApproach = v.part == VehiclePathPart::Lane && v.laneIndex == approachIndex;
+                    if (!onApproach)
+                        progress = JunctionStopProgress{};
+                    else
+                        progress = JunctionTrafficRules::updateStop(progress, v.speed, input.stopDistance, std::max(0.5f, v.driver.minimumGap + 0.5f), dt);
                     currentStops.emplace(v.id, StopRecord{link->id, progress});
                     if (!progress.satisfied)
                     {
@@ -1156,14 +1206,16 @@ namespace ts
                         continue;
                     }
                 }
-                const bool canBrake=JunctionFlowModel::canRevoke(v.speed,input.stopDistance,v.driver.comfortableBraking);
-                if (const auto* ahead=firstAhead(occupancy,laneKey(next->id),0.0f,v.id))
+                const bool canBrake = JunctionFlowModel::canRevoke(v.speed, input.stopDistance, v.driver.comfortableBraking);
+                if (const auto* ahead = firstAhead(occupancy, laneKey(next->id), 0.0f, v.id))
                 {
-                    const float required=(v.length+ahead->length)*0.5f+std::max(v.driver.minimumGap,ahead->driver.minimumGap)
-                        +v.length*0.5f+StopLineMargin;
-                    if (!TrafficFlowPolicy::exitAvailable(ahead->distance,required,ahead->speed,eta,
-                            canBrake && m_predictiveApproachEnabled && !signalled && sign!=JunctionSign::Stop))
-                    { diagnostic.junction=JunctionDecision::ExitBlocked; ++m_junctionBlockedExitCount; continue; }
+                    const float required = (v.length + ahead->length) * 0.5f + std::max(v.driver.minimumGap, ahead->driver.minimumGap) + v.length * 0.5f + StopLineMargin;
+                    if (!TrafficFlowPolicy::exitAvailable(ahead->distance, required, ahead->speed, eta, canBrake && m_predictiveApproachEnabled && !signalled && sign != JunctionSign::Stop))
+                    {
+                        diagnostic.junction = JunctionDecision::ExitBlocked;
+                        ++m_junctionBlockedExitCount;
+                        continue;
+                    }
                 }
                 RightOfWayRequest priority{};
                 if (m_rightOfWayEnabled)
@@ -1200,8 +1252,7 @@ namespace ts
                         auto crossing         = input;
                         crossing.stopDistance = link->length + v.length + 2.0f * StopLineMargin;
                         crossing.desiredSpeed = std::min({input.desiredSpeed, lane->speedLimit, next->speedLimit, turnCap});
-                        crossing.speed=std::min(crossing.desiredSpeed,std::sqrt(std::max(0.0f,
-                            input.speed*input.speed+2.0f*std::max(0.0f,input.acceleration)*input.stopDistance)));
+                        crossing.speed        = std::min(crossing.desiredSpeed, std::sqrt(std::max(0.0f, input.speed * input.speed + 2.0f * std::max(0.0f, input.acceleration) * input.stopDistance)));
                         const float duration  = JunctionApproachModel::arrivalTime(crossing);
                         if (std::isfinite(duration))
                             priority.clearAt = priority.eta + duration;
@@ -1213,22 +1264,25 @@ namespace ts
                         priority.waitingSince = it->second.since;
                     currentWaiting.emplace(v.id, PriorityWait{link->id, priority.waitingSince});
                 }
-                const bool mayRevoke=m_rightOfWayEnabled && !signalled && sign!=JunctionSign::Stop && canBrake;
-                const bool locked=hasGrant(m_reservations,link->nodeId,link->id,v.id) && !mayRevoke;
-                bool mustYield=false;
-                if (!locked && m_rightOfWayEnabled && !signalled && priority.priority<ApproachPriority::Priority)
-                    if (const auto it=priorityIntents.find(link->nodeId);it!=priorityIntents.end())
-                        for (const auto& other:it->second)
-                            if (other.vehicle!=v.id && admissionConflict(link->nodeId,link->id,other.movement) &&
-                                TrafficFlowPolicy::yieldsToArrival(priority.clearAt,other.eta,m_gapAcceptanceEnabled))
-                            { mustYield=true; break; }
+                const bool mayRevoke = m_rightOfWayEnabled && !signalled && sign != JunctionSign::Stop && canBrake;
+                const bool locked    = hasGrant(m_reservations, link->nodeId, link->id, v.id) && !mayRevoke;
+                bool mustYield       = false;
+                if (!locked && m_rightOfWayEnabled && !signalled && priority.priority < ApproachPriority::Priority)
+                    if (const auto it = priorityIntents.find(link->nodeId); it != priorityIntents.end())
+                        for (const auto& other: it->second)
+                            if (other.vehicle != v.id && admissionConflict(link->nodeId, link->id, other.movement) && TrafficFlowPolicy::yieldsToArrival(priority.clearAt, other.eta, m_gapAcceptanceEnabled))
+                            {
+                                mustYield = true;
+                                break;
+                            }
                 if (mustYield)
                 {
-                    diagnostic.junction=JunctionDecision::Precedence;
-                    ++m_junctionWaitingCount; ++m_junctionPrecedenceWaitingCount;
+                    diagnostic.junction = JunctionDecision::Precedence;
+                    ++m_junctionWaitingCount;
+                    ++m_junctionPrecedenceWaitingCount;
                     continue;
                 }
-                requests.push_back({link->nodeId,{link->id,v.id},distance,priority,mayRevoke,preceding});
+                requests.push_back({link->nodeId, {link->id, v.id}, distance, priority, mayRevoke, preceding});
             }
             m_priorityWaiting.swap(currentWaiting);
             m_stopProgress.swap(currentStops);
@@ -1247,20 +1301,18 @@ namespace ts
                     candidates.reserve(indices.size());
                     for (const auto i: indices)
                         candidates.push_back(requests[i].priority);
-                    const auto order = RightOfWayModel::order(candidates, [&](std::size_t a, std::size_t b) { return admissionConflict(node,requests[indices[a]].grant.movement,requests[indices[b]].grant.movement); },m_gapAcceptanceEnabled && m_predictiveApproachEnabled,&m_gapOpportunityCount,
-                    [&](std::size_t a,std::size_t b)
-                    {
-                        const auto& x=requests[indices[a]]; const auto& y=requests[indices[b]];
-                        if (signalEnabled(node) || x.grant.movement.from==y.grant.movement.from ||
-                            x.grant.movement.to!=y.grant.movement.to || x.priority.priority!=ApproachPriority::Normal ||
-                            y.priority.priority!=ApproachPriority::Normal ||
-                            approachSign(node,x.grant.movement.from)!=JunctionSign::None ||
-                            approachSign(node,y.grant.movement.from)!=JunctionSign::None) return false;
-                        // Near-line, same-direction merges use waiting order
-                        // instead of permanently favoring one geometric arm.
-                        return TrafficFlowPolicy::equalMerge(x.priority.headingX,x.priority.headingY,
-                            y.priority.headingX,y.priority.headingY,x.priority.eta,y.priority.eta);
-                    });
+                    const auto order = RightOfWayModel::order(
+                            candidates, [&](std::size_t a, std::size_t b) { return admissionConflict(node, requests[indices[a]].grant.movement, requests[indices[b]].grant.movement); }, m_gapAcceptanceEnabled && m_predictiveApproachEnabled, &m_gapOpportunityCount,
+                            [&](std::size_t a, std::size_t b)
+                            {
+                                const auto& x = requests[indices[a]];
+                                const auto& y = requests[indices[b]];
+                                if (signalEnabled(node) || x.grant.movement.from == y.grant.movement.from || x.grant.movement.to != y.grant.movement.to || x.priority.priority != ApproachPriority::Normal || y.priority.priority != ApproachPriority::Normal || approachSign(node, x.grant.movement.from) != JunctionSign::None || approachSign(node, y.grant.movement.from) != JunctionSign::None)
+                                    return false;
+                                // Near-line, same-direction merges use waiting order
+                                // instead of permanently favoring one geometric arm.
+                                return TrafficFlowPolicy::equalMerge(x.priority.headingX, x.priority.headingY, y.priority.headingX, y.priority.headingY, x.priority.eta, y.priority.eta);
+                            });
                     for (const auto i: order)
                         ordered.push_back(requests[indices[i]]);
                 }
@@ -1273,13 +1325,13 @@ namespace ts
             // Keep stable grants, except a safely revocable lower-priority
             // speculative grant when a conflicting higher-priority request is
             // ordered first. The protected occupancy pass above never revokes.
-            for (std::size_t i=0; i<requests.size(); ++i)
+            for (std::size_t i = 0; i < requests.size(); ++i)
             {
-                const auto& r=requests[i];
-                if (!hasGrant(m_reservations,r.node,r.grant.movement,r.grant.vehicle) || !compatible(r)) continue;
-                if (JunctionFlowModel::retainSpeculativeGrant(requests,i,[&](const auto& a,const auto& b)
-                    { return admissionConflict(a.node,a.grant.movement,b.grant.movement); }))
-                    protect(r.node,r.grant.movement,r.grant.vehicle);
+                const auto& r = requests[i];
+                if (!hasGrant(m_reservations, r.node, r.grant.movement, r.grant.vehicle) || !compatible(r))
+                    continue;
+                if (JunctionFlowModel::retainSpeculativeGrant(requests, i, [&](const auto& a, const auto& b) { return admissionConflict(a.node, a.grant.movement, b.grant.movement); }))
+                    protect(r.node, r.grant.movement, r.grant.vehicle);
             }
             // Earlier denied requests block later conflicting requests. Respect
             // the precedence order without bypassing any protected occupancy.
@@ -1288,7 +1340,7 @@ namespace ts
             {
                 if (hasGrant(result, r.node, r.grant.movement, r.grant.vehicle))
                     continue;
-                const bool precedenceWaiting = std::any_of(waiting.begin(), waiting.end(), [&](const Request& w) { return w.node == r.node && admissionConflict(r.node,w.grant.movement,r.grant.movement) && (!m_rightOfWayEnabled || w.priority.priority>=r.priority.priority); });
+                const bool precedenceWaiting = std::any_of(waiting.begin(), waiting.end(), [&](const Request& w) { return w.node == r.node && admissionConflict(r.node, w.grant.movement, r.grant.movement) && (!m_rightOfWayEnabled || w.priority.priority >= r.priority.priority); });
                 if (!precedenceWaiting && compatible(r))
                     protect(r.node, r.grant.movement, r.grant.vehicle);
                 else
@@ -1300,102 +1352,126 @@ namespace ts
                         ++m_junctionPrecedenceWaitingCount;
                 }
             }
-            for (const auto& r:requests)
-                if (hasGrant(result,r.node,r.grant.movement,r.grant.vehicle))
-                    m_diagnostics[r.grant.vehicle].junction=JunctionDecision::Granted;
+            for (const auto& r: requests)
+                if (hasGrant(result, r.node, r.grant.movement, r.grant.vehicle))
+                    m_diagnostics[r.grant.vehicle].junction = JunctionDecision::Granted;
             return result;
         }
 
         Leader findLeader(const Vehicle& v, const LaneNetwork& network, const Occupancy& occupancy) const
         {
             Leader leader;
-            const auto& route=v.trip.route;
-            std::size_t index=v.laneIndex;
-            auto part=v.part;
-            float local=v.distance, traversed=0.0f;
-            const auto consider=[&](float gap,float speed,float minClearance)
+            const auto& route = v.trip.route;
+            std::size_t index = v.laneIndex;
+            auto part         = v.part;
+            float local = v.distance, traversed = 0.0f;
+            const auto consider = [&](float gap, float speed, float minClearance)
             {
-                if (gap<leader.gap) { leader.gap=gap; leader.speed=speed; }
-                leader.travelLimit=std::min(leader.travelLimit,std::max(0.0f,gap-minClearance));
+                if (gap < leader.gap)
+                {
+                    leader.gap   = gap;
+                    leader.speed = speed;
+                }
+                leader.travelLimit = std::min(leader.travelLimit, std::max(0.0f, gap - minClearance));
             };
             if (v.laneChange)
             {
-                const auto& targetId=v.laneChange->targetTrip.route.lanes.front();
-                if (const auto* ahead=firstAhead(occupancy,laneKey(targetId),v.distance,v.id))
-                    consider(ahead->distance-v.distance-(v.length+ahead->length)*0.5f,
-                        ahead->speed,std::max(v.driver.minimumGap,ahead->driver.minimumGap));
+                const auto& targetId = v.laneChange->targetTrip.route.lanes.front();
+                if (const auto* ahead = firstAhead(occupancy, laneKey(targetId), v.distance, v.id))
+                    consider(ahead->distance - v.distance - (v.length + ahead->length) * 0.5f, ahead->speed, std::max(v.driver.minimumGap, ahead->driver.minimumGap));
             }
-            while (index<route.lanes.size() && traversed<LookAhead)
+            while (index < route.lanes.size() && traversed < LookAhead)
             {
-                const bool onLane=part==VehiclePathPart::Lane;
-                const bool finalLane=onLane && index+1==route.lanes.size();
-                float end=0.0f;
+                const bool onLane    = part == VehiclePathPart::Lane;
+                const bool finalLane = onLane && index + 1 == route.lanes.size();
+                float end            = 0.0f;
                 PathKey path{};
-                const Lane* lane=nullptr;
+                const Lane* lane = nullptr;
                 if (onLane)
                 {
-                    lane=network.getLane(route.lanes[index]);
-                    if (!lane) { leader.travelLimit=0.0f; break; }
-                    end=finalLane?v.trip.endDistance:lane->length;
-                    path=laneKey(lane->id);
+                    lane = network.getLane(route.lanes[index]);
+                    if (!lane)
+                    {
+                        leader.travelLimit = 0.0f;
+                        break;
+                    }
+                    end  = finalLane ? v.trip.endDistance : lane->length;
+                    path = laneKey(lane->id);
                 }
                 else
                 {
-                    const auto* link=network.getConnection(route.connections[index]);
-                    if (!link) { leader.travelLimit=0.0f; break; }
-                    end=link->length;
-                    path=connectionKey(link->id);
+                    const auto* link = network.getConnection(route.connections[index]);
+                    if (!link)
+                    {
+                        leader.travelLimit = 0.0f;
+                        break;
+                    }
+                    end  = link->length;
+                    path = connectionKey(link->id);
                 }
-                if (const auto* ahead=firstAhead(occupancy,path,local,v.id))
-                    consider(traversed+ahead->distance-local-(v.length+ahead->length)*0.5f,
-                        ahead->speed,std::max(v.driver.minimumGap,ahead->driver.minimumGap));
-                if (finalLane) break;
-                traversed+=std::max(0.0f,end-local);
+                if (const auto* ahead = firstAhead(occupancy, path, local, v.id))
+                    consider(traversed + ahead->distance - local - (v.length + ahead->length) * 0.5f, ahead->speed, std::max(v.driver.minimumGap, ahead->driver.minimumGap));
+                if (finalLane)
+                    break;
+                traversed += std::max(0.0f, end - local);
                 if (onLane)
                 {
-                    const auto* link=network.getConnection(route.connections[index]);
-                    if (!link) { leader.travelLimit=0.0f; break; }
+                    const auto* link = network.getConnection(route.connections[index]);
+                    if (!link)
+                    {
+                        leader.travelLimit = 0.0f;
+                        break;
+                    }
                     // A route-aware grant can cover the next controlled node
                     // across a free transition or a connection being traversed.
-                    if (!isFreeContinuation(link->nodeId) && !hasGrant(m_reservations,link->nodeId,link->id,v.id))
+                    if (!isFreeContinuation(link->nodeId) && !hasGrant(m_reservations, link->nodeId, link->id, v.id))
                     {
-                        const float gap=traversed-v.length*0.5f;
-                        const float stopDistance=std::max(0.0f,gap-StopLineMargin);
-                        leader.travelLimit=std::min(leader.travelLimit,stopDistance);
-                        const bool mustStop=!signalEnabled(link->nodeId) && approachSign(link->nodeId,lane->id)==JunctionSign::Stop &&
-                            [&]{const auto it=m_stopProgress.find(v.id);return it==m_stopProgress.end() || it->second.movement!=link->id || !it->second.progress.satisfied;}();
+                        const float gap          = traversed - v.length * 0.5f;
+                        const float stopDistance = std::max(0.0f, gap - StopLineMargin);
+                        leader.travelLimit       = std::min(leader.travelLimit, stopDistance);
+                        const bool mustStop      = !signalEnabled(link->nodeId) && approachSign(link->nodeId, lane->id) == JunctionSign::Stop && [&]
+                        {
+                            const auto it = m_stopProgress.find(v.id);
+                            return it == m_stopProgress.end() || it->second.movement != link->id || !it->second.progress.satisfied;
+                        }();
                         if (mustStop)
-                            consider(gap,0.0f,StopLineMargin);
+                            consider(gap, 0.0f, StopLineMargin);
                         else
                         {
                             // No fictitious stationary leader for an ordinary
                             // yield or an intersection outside request range.
-                            const float brake=std::max(0.1f,v.driver.comfortableBraking);
-                            float cap=TrafficFlowPolicy::approachCap(stopDistance,brake);
+                            const float brake = std::max(0.1f, v.driver.comfortableBraking);
+                            float cap         = TrafficFlowPolicy::approachCap(stopDistance, brake);
                             if (m_predictiveApproachEnabled && !v.laneChange)
                             {
-                                float clear=conflictingClearanceTime(link->nodeId,link->id,v.id);
+                                float clear = conflictingClearanceTime(link->nodeId, link->id, v.id);
                                 if (signalEnabled(link->nodeId))
                                 {
-                                    const auto state=signalState(link->nodeId,*lane);
-                                    if (state.aspect!=JunctionSignal::Green && std::isfinite(state.untilGreen))
-                                        clear=std::isfinite(clear)?std::max(clear,state.untilGreen):state.untilGreen;
+                                    const auto state = signalState(link->nodeId, *lane);
+                                    if (state.aspect != JunctionSignal::Green && std::isfinite(state.untilGreen))
+                                        clear = std::isfinite(clear) ? std::max(clear, state.untilGreen) : state.untilGreen;
                                 }
                                 if (std::isfinite(clear))
                                 {
-                                    const auto input=routeApproachInput(v,traversed,network);
-                                    const float paced=JunctionApproachModel::pacedSpeed(input,clear,m_approachParameters);
-                                    if (std::isfinite(paced) && paced>0.0f) cap=std::min(cap,paced);
+                                    const auto input  = routeApproachInput(v, traversed, network);
+                                    const float paced = JunctionApproachModel::pacedSpeed(input, clear, m_approachParameters);
+                                    if (std::isfinite(paced) && paced > 0.0f)
+                                        cap = std::min(cap, paced);
                                 }
                             }
-                            if (cap<v.desiredSpeed) leader.approachSpeedLimit=std::min(leader.approachSpeedLimit,cap);
+                            if (cap < v.desiredSpeed)
+                                leader.approachSpeedLimit = std::min(leader.approachSpeedLimit, cap);
                         }
                         break;
                     }
-                    part=VehiclePathPart::Connection;
+                    part = VehiclePathPart::Connection;
                 }
-                else { part=VehiclePathPart::Lane; ++index; }
-                local=0.0f;
+                else
+                {
+                    part = VehiclePathPart::Lane;
+                    ++index;
+                }
+                local = 0.0f;
             }
             return leader;
         }
@@ -1450,19 +1526,21 @@ namespace ts
                     return Result::Moving;
                 }
                 remaining -= available;
-                if (v.part==VehiclePathPart::Lane && finalLane) return Result::Arrived;
-                if (v.part==VehiclePathPart::Lane)
+                if (v.part == VehiclePathPart::Lane && finalLane)
+                    return Result::Arrived;
+                if (v.part == VehiclePathPart::Lane)
                 {
-                    const auto* link=network.getConnection(route.connections[v.laneIndex]);
-                    if (!link) return Result::Invalid;
-                    if (!isFreeContinuation(link->nodeId) && !hasGrant(m_reservations,link->nodeId,link->id,v.id))
+                    const auto* link = network.getConnection(route.connections[v.laneIndex]);
+                    if (!link)
+                        return Result::Invalid;
+                    if (!isFreeContinuation(link->nodeId) && !hasGrant(m_reservations, link->nodeId, link->id, v.id))
                     {
-                        v.distance=std::max(v.distance,std::max(0.0f,limit-v.length*0.5f-StopLineMargin));
-                        v.speed=0.0f;
+                        v.distance = std::max(v.distance, std::max(0.0f, limit - v.length * 0.5f - StopLineMargin));
+                        v.speed    = 0.0f;
                         return Result::Moving;
                     }
                 }
-                v.distance=0.0f;
+                v.distance = 0.0f;
                 if (v.part == VehiclePathPart::Lane)
                     v.part = VehiclePathPart::Connection;
                 else
@@ -1498,7 +1576,7 @@ namespace ts
             for (const auto& v: m_vehicles)
             {
                 const auto leader = findLeader(v, network, occupancy);
-                float target      = targetDrivingSpeed(v,network,[this](NodeId node){return isFreeContinuation(node);});
+                float target      = targetDrivingSpeed(v, network, [this](NodeId node) { return isFreeContinuation(node); });
                 if (std::isfinite(leader.approachSpeedLimit))
                 {
                     target = std::max(0.1f, std::min(target, leader.approachSpeedLimit));

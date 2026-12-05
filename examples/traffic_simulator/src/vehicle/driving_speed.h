@@ -70,8 +70,7 @@ namespace ts
                 const auto* to   = network.getLane(link->id.to);
                 if (!from || !to)
                     break;
-                const float turnLimit = freeContinuation(link->nodeId) ? std::min(from->speedLimit,to->speedLimit) :
-                    link->turnType == LaneTurnType::Straight ? 50.0f / 3.6f : 20.0f / 3.6f;
+                const float turnLimit = freeContinuation(link->nodeId) ? std::min(from->speedLimit, to->speedLimit) : link->turnType == LaneTurnType::Straight ? 50.0f / 3.6f : 20.0f / 3.6f;
                 scan(link->samples, link->length, std::min({from->speedLimit, to->speedLimit, turnLimit}));
                 ++index;
                 part = VehiclePathPart::Lane;
@@ -82,6 +81,6 @@ namespace ts
 
     inline float targetDrivingSpeed(const Vehicle& v, const LaneNetwork& network)
     {
-        return targetDrivingSpeed(v,network,[](NodeId){return false;});
+        return targetDrivingSpeed(v, network, [](NodeId) { return false; });
     }
 }

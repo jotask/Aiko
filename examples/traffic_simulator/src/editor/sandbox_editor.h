@@ -7,12 +7,16 @@
 #include <models/camera.h>
 #include <types/color.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <imgui.h>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace ts
 {
@@ -24,6 +28,19 @@ namespace ts
         RestartTraffic,
         Load,
         Save
+    };
+    enum class SandboxTool
+    {
+        InspectVehicle  = 0,
+        Stop            = 1,
+        Yield           = 2,
+        Priority        = 3,
+        Signals         = 4,
+        ClearApproach   = 5,
+        ClearSignals    = 6,
+        PhaseA          = 7,
+        PhaseB          = 8,
+        InspectJunction = 9
     };
     class SandboxEditor
     {
@@ -39,13 +56,22 @@ namespace ts
         {
             m_selected.reset();
             m_hoverLane.reset();
+            m_selectedJunction = InvalidNodeId;
+            m_selectedApproach.reset();
             m_tool = 0;
         }
-        void update(const aiko::InputContext& input, const aiko::Camera& camera, aiko::ivec2 viewport, RoadEditorMode mode, const LaneNetwork& network, VehicleSystem& vehicles)
+        void update(const aiko::InputContext& input, const aiko::Camera& camera, aiko::ivec2 viewport, RoadEditorMode mode, const RoadNetwork& roads, const LaneNetwork& network, VehicleSystem& vehicles)
         {
             m_hoverLane.reset();
             if (m_selected && std::none_of(vehicles.vehicles().begin(), vehicles.vehicles().end(), [&](const auto& v) { return v.id == *m_selected; }))
                 m_selected.reset();
+            if (m_selectedJunction != InvalidNodeId && !roads.getNode(m_selectedJunction))
+            {
+                m_selectedJunction = InvalidNodeId;
+                m_selectedApproach.reset();
+            }
+            if (m_selectedApproach && !network.getLane(*m_selectedApproach))
+                m_selectedApproach.reset();
             if (mode != RoadEditorMode::SandboxTools || viewport.x <= 0 || viewport.y <= 0 || ImGui::GetIO().WantCaptureMouse || input.isMouseButtonPressed(aiko::MouseButton::MOUSE_BUTTON_MIDDLE) || input.getMouseScrollDelta().y != 0)
                 return;
             const auto mouse = input.getMouseFramebufferPosition();
@@ -91,18 +117,47 @@ namespace ts
                     m_hoverLane = lane->id;
                 }
             }
-            if (!clicked || !m_hoverLane)
+            if (!clicked)
+                return;
+            if (tool() == SandboxTool::InspectJunction && !m_hoverLane)
+            {
+                // Pick the actual road node rather than assuming it is the
+                // midpoint of a sampled lane connection.
+                NodeId nearest = InvalidNodeId;
+                float nearest2 = 24.0f * 24.0f;
+                for (const auto& node: roads.nodes())
+                {
+                    if (std::none_of(network.connections().begin(), network.connections().end(), [&](const auto& c) { return c.nodeId == node.id; }))
+                        continue;
+                    const auto delta      = RoadEditor::worldToScreen(node.position, viewport, camera) - mouse;
+                    const float distance2 = delta.x * delta.x + delta.y * delta.y;
+                    if (distance2 < nearest2)
+                    {
+                        nearest2 = distance2;
+                        nearest  = node.id;
+                    }
+                }
+                selectJunction(nearest);
+                return;
+            }
+            if (!m_hoverLane)
                 return;
             const auto* lane = network.getLane(*m_hoverLane);
             if (!lane)
                 return;
             const auto node = lane->endNodeId;
+            selectJunction(node);
+            m_selectedApproach = lane->id;
+            if (tool() == SandboxTool::InspectJunction)
+                return;
             switch (m_tool)
             {
                 case 1:
+                    vehicles.setApproachPriority(node, lane->id, ApproachPriority::Normal);
                     vehicles.setApproachSign(node, lane->id, JunctionSign::Stop);
                     break;
                 case 2:
+                    vehicles.setApproachPriority(node, lane->id, ApproachPriority::Normal);
                     vehicles.setApproachSign(node, lane->id, JunctionSign::Yield);
                     break;
                 case 3:
@@ -131,9 +186,20 @@ namespace ts
             status = "Updated traffic control at junction " + std::to_string(node);
         }
         template<class Context>
-        void render(Context& ctx, const LaneNetwork& network, const VehicleSystem& vehicles) const
+        void render(Context& ctx, const RoadNetwork& roads, const LaneNetwork& network, const VehicleSystem& vehicles) const
         {
             constexpr aiko::Color highlight{0.25f, 0.9f, 1.0f, 1.0f};
+            if (const auto* node = roads.getNode(m_selectedJunction))
+            {
+                const auto p = node->position;
+                ctx.drawCircle({p.x, p.y, 0.81f}, {2.5f}, 32, highlight);
+            }
+            if (m_selectedApproach)
+                if (const auto* lane = network.getLane(*m_selectedApproach); lane && !lane->samples.empty())
+                {
+                    const auto p = lane->samples.back().position;
+                    ctx.drawCircle({p.x, p.y, 0.82f}, {1.6f}, 24, highlight);
+                }
             if (m_hoverLane)
                 if (const auto* lane = network.getLane(*m_hoverLane); lane && !lane->samples.empty())
                 {
@@ -149,117 +215,272 @@ namespace ts
                             break;
                         }
         }
-        void imgui(RoadEditor& roads, const VehicleSystem& vehicles, const LaneNetwork& network, const TrafficStatistics& statistics)
+        void renderScenarioPanel()
         {
-            if (ImGui::Begin("Traffic Sandbox"))
+            ImGui::TextWrapped("Presets and saved definitions replace the network. Playback speed and pause state are retained.");
+            ImGui::Combo("Preset", &selectedPreset, ScenarioNames, static_cast<int>(std::size(ScenarioNames)));
+            if (ImGui::Button("Load preset"))
+                requestAction(SandboxAction::Preset);
+            ImGui::SameLine();
+            if (ImGui::Button("Reset"))
+                requestAction(SandboxAction::Reset);
+            ImGui::SeparatorText("Scenario file");
+            ImGui::InputText("Path", m_file, sizeof(m_file));
+            if (ImGui::Button("Save"))
+                requestAction(SandboxAction::Save);
+            ImGui::SameLine();
+            if (ImGui::Button("Open"))
+                requestAction(SandboxAction::Load);
+            ImGui::TextWrapped("%s", status.c_str());
+        }
+        // Destructive commands from any workspace panel are confirmed once.
+        void requestAction(SandboxAction action)
+        {
+            if (action == SandboxAction::Save)
             {
-                ImGui::Combo("Scenario", &selectedPreset, ScenarioNames, static_cast<int>(std::size(ScenarioNames)));
-                if (ImGui::Button("Load preset"))
-                    pending = SandboxAction::Preset;
-                ImGui::SameLine();
-                if (ImGui::Button("Reset scenario"))
-                    pending = SandboxAction::Reset;
-                if (ImGui::Button("Restart traffic only"))
-                    pending = SandboxAction::RestartTraffic;
-                ImGui::TextWrapped("Load/reset replaces the world. Restart traffic retains roads and controls; all restart actions pause simulation.");
-                ImGui::InputText("Scenario file", m_file, sizeof(m_file));
-                if (ImGui::Button("Save definition"))
-                    pending = SandboxAction::Save;
-                ImGui::SameLine();
-                if (ImGui::Button("Load definition"))
-                    pending = SandboxAction::Load;
-                ImGui::TextWrapped("%s", status.c_str());
-                ImGui::SeparatorText("World tools");
-                const char* tools[] = {"Inspect vehicle", "Place STOP", "Place yield", "Set priority", "Enable traffic lights", "Clear approach sign/priority", "Disable traffic lights", "Assign phase A", "Assign phase B"};
-                if (ImGui::Combo("Tool", &m_tool, tools, static_cast<int>(std::size(tools))))
-                    roads.setMode(RoadEditorMode::SandboxTools);
-                if (ImGui::Button("Activate sandbox tool"))
-                    roads.setMode(RoadEditorMode::SandboxTools);
-                ImGui::SameLine();
-                if (ImGui::Button("Road editing"))
-                    roads.setMode(RoadEditorMode::Select);
-                ImGui::TextWrapped("Click a vehicle or an incoming lane mouth. Configure timings in Traffic Demand. Signals override signs.");
-                ImGui::SeparatorText("Audit (one-second samples)");
-                const auto& s = statistics.latest();
-                ImGui::Text("Active: %zu | Stopped: %zu | Inside: %zu", s.active, s.stopped, s.insideStopped);
-                ImGui::Text("Mean speed: %.1f km/h", s.meanKmh);
-                ImGui::Text("Spawned: %llu | Arrived: %llu | Cancelled: %llu", static_cast<unsigned long long>(s.spawned), static_cast<unsigned long long>(s.arrived), static_cast<unsigned long long>(s.cancelled));
-                ImGui::Text("Conflict: %zu | Exit blocked: %zu", s.conflicts, s.blocked);
-                ImGui::Text("STOP: %zu | Signal: %zu | Precedence: %zu", s.stopHeld, s.signalHeld, s.precedence);
-                ImGui::Text("Stopped vehicle-seconds: %.1f", s.delayVehicleSeconds);
-                if (!statistics.history().empty())
-                {
-                    const auto& h     = statistics.history();
-                    const auto offset = h.size() > 300 ? h.size() - 300 : 0;
-                    std::vector<float> speeds;
-                    speeds.reserve(h.size() - offset);
-                    for (std::size_t i = offset; i < h.size(); ++i)
-                        speeds.push_back(h[i].meanKmh);
-                    ImGui::PlotLines("Mean km/h", speeds.data(), static_cast<int>(speeds.size()), 0, nullptr, 0, 130, ImVec2(0, 70));
-                }
-                ImGui::InputText("Audit CSV", m_csv, sizeof(m_csv));
-                if (ImGui::Button("Export audit CSV"))
-                    status = statistics.exportCsv(m_csv) ? "Audit CSV exported" : "Audit CSV write failed";
+                pending = action;
+                return;
             }
-            ImGui::End();
-            if (ImGui::Begin("Vehicle Inspector"))
+            m_confirmAction    = action;
+            m_openConfirmation = true;
+        }
+        void renderConfirmation()
+        {
+            if (m_openConfirmation)
             {
-                const Vehicle* selected = nullptr;
-                for (const auto& v: vehicles.vehicles())
-                    if (m_selected && v.id == *m_selected)
-                    {
-                        selected = &v;
-                        break;
-                    }
-                if (!selected)
-                    ImGui::TextWrapped("Activate Inspect vehicle and click a car. Selection follows its vehicle ID.");
-                else
+                ImGui::OpenPopup("Replace simulation?##workspace");
+                m_openConfirmation = false;
+            }
+            if (ImGui::BeginPopupModal("Replace simulation?##workspace", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+            {
+                ImGui::TextWrapped("%s", m_confirmAction == SandboxAction::RestartTraffic ? "Restart vehicles, demand counters and simulation time. Roads and controls are retained." : "Replace the current scenario. Unsaved network edits will be lost.");
+                ImGui::TextUnformatted("Playback speed and running state are retained.");
+                if (ImGui::Button("Continue"))
                 {
-                    const auto& v = *selected;
-                    ImGui::Text("Vehicle %llu", static_cast<unsigned long long>(v.id));
-                    ImGui::Text("Type: %d | Driver: %d", static_cast<int>(v.type), static_cast<int>(v.style));
-                    ImGui::Text("Speed %.2f / %.2f km/h", v.speed * 3.6f, v.desiredSpeed * 3.6f);
-                    ImGui::Text("Acceleration %.2f m/s^2", v.acceleration);
-                    ImGui::Text("Route lane %zu / %zu | Distance %.2f m", v.laneIndex + 1, v.trip.route.lanes.size(), v.distance);
-                    ImGui::Text("Receiver %llu", static_cast<unsigned long long>(v.receiver));
-                    ImGui::Text("Path: %s | Lane change: %s", v.part == VehiclePathPart::Connection ? "Connection" : "Lane", v.laneChange ? "Active" : "None");
-                    if (const auto* d = vehicles.diagnostics(v.id))
+                    pending = m_confirmAction;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel"))
+                    ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
+        void renderAuditPanel(const TrafficStatistics& statistics)
+        {
+            ImGui::SeparatorText("Audit (one-second samples)");
+            const auto& s = statistics.latest();
+            ImGui::Text("Active: %zu | Stopped: %zu | Inside: %zu", s.active, s.stopped, s.insideStopped);
+            ImGui::Text("Mean speed: %.1f km/h", s.meanKmh);
+            ImGui::Text("Spawned: %llu | Arrived: %llu | Cancelled: %llu", static_cast<unsigned long long>(s.spawned), static_cast<unsigned long long>(s.arrived), static_cast<unsigned long long>(s.cancelled));
+            ImGui::Text("Conflict: %zu | Exit blocked: %zu", s.conflicts, s.blocked);
+            ImGui::Text("STOP: %zu | Signal: %zu | Precedence: %zu", s.stopHeld, s.signalHeld, s.precedence);
+            ImGui::Text("Stopped vehicle-seconds: %.1f", s.delayVehicleSeconds);
+            if (!statistics.history().empty())
+            {
+                const auto& h     = statistics.history();
+                const auto offset = h.size() > 300 ? h.size() - 300 : 0;
+                std::vector<float> speeds;
+                speeds.reserve(h.size() - offset);
+                for (std::size_t i = offset; i < h.size(); ++i)
+                    speeds.push_back(h[i].meanKmh);
+                ImGui::PlotLines("Mean km/h", speeds.data(), static_cast<int>(speeds.size()), 0, nullptr, 0, 130, ImVec2(0, 70));
+            }
+            ImGui::InputText("Audit CSV", m_csv, sizeof(m_csv));
+            if (ImGui::Button("Export audit CSV"))
+                status = statistics.exportCsv(m_csv) ? "Audit CSV exported" : "Audit CSV write failed";
+        }
+        void renderVehiclePanel(const VehicleSystem& vehicles, const LaneNetwork& network)
+        {
+            const Vehicle* selected = nullptr;
+            for (const auto& v: vehicles.vehicles())
+                if (m_selected && v.id == *m_selected)
+                {
+                    selected = &v;
+                    break;
+                }
+            if (!selected)
+                ImGui::TextWrapped("Activate Inspect vehicle and click a car. Selection follows its vehicle ID.");
+            else
+            {
+                const auto& v = *selected;
+                ImGui::Text("Vehicle %llu", static_cast<unsigned long long>(v.id));
+                ImGui::Text("Type: %d | Driver: %d", static_cast<int>(v.type), static_cast<int>(v.style));
+                ImGui::Text("Speed %.2f / %.2f km/h", v.speed * 3.6f, v.desiredSpeed * 3.6f);
+                ImGui::Text("Acceleration %.2f m/s^2", v.acceleration);
+                ImGui::Text("Route lane %zu / %zu | Distance %.2f m", v.laneIndex + 1, v.trip.route.lanes.size(), v.distance);
+                ImGui::Text("Receiver %llu", static_cast<unsigned long long>(v.receiver));
+                ImGui::Text("Path: %s | Lane change: %s", v.part == VehiclePathPart::Connection ? "Connection" : "Lane", v.laneChange ? "Active" : "None");
+                if (const auto* d = vehicles.diagnostics(v.id))
+                {
+                    ImGui::TextWrapped("Junction decision: %s", decisionLabel(d->junction));
+                    ImGui::Text("Target speed %.2f km/h", d->targetSpeed * 3.6f);
+                    if (std::isfinite(d->leaderGap))
+                        ImGui::Text("IDM gap %.2f m", d->leaderGap);
+                    else
+                        ImGui::TextUnformatted("IDM gap: unrestricted");
+                    if (std::isfinite(d->travelLimit))
+                        ImGui::Text("Hard travel limit %.3f m/tick", d->travelLimit);
+                    ImGui::Text("Hard limited: %s | Paced: %s", d->hardLimited ? "yes" : "no", d->paced ? "yes" : "no");
+                    ImGui::Text("Continuously stopped: %.2f s", d->stoppedSeconds);
+                }
+                if (v.part == VehiclePathPart::Lane && v.laneIndex < v.trip.route.connections.size())
+                {
+                    const auto* link = network.getConnection(v.trip.route.connections[v.laneIndex]);
+                    const auto* lane = network.getLane(v.trip.route.lanes[v.laneIndex]);
+                    if (link && lane)
                     {
-                        ImGui::TextWrapped("Junction decision: %s", decisionLabel(d->junction));
-                        ImGui::Text("Target speed %.2f km/h", d->targetSpeed * 3.6f);
-                        if (std::isfinite(d->leaderGap))
-                            ImGui::Text("IDM gap %.2f m", d->leaderGap);
-                        else
-                            ImGui::TextUnformatted("IDM gap: unrestricted");
-                        if (std::isfinite(d->travelLimit))
-                            ImGui::Text("Hard travel limit %.3f m/tick", d->travelLimit);
-                        ImGui::Text("Hard limited: %s | Paced: %s", d->hardLimited ? "yes" : "no", d->paced ? "yes" : "no");
-                        ImGui::Text("Continuously stopped: %.2f s", d->stoppedSeconds);
-                    }
-                    if (v.part == VehiclePathPart::Lane && v.laneIndex < v.trip.route.connections.size())
-                    {
-                        const auto* link = network.getConnection(v.trip.route.connections[v.laneIndex]);
-                        const auto* lane = network.getLane(v.trip.route.lanes[v.laneIndex]);
-                        if (link && lane)
+                        ImGui::Text("Next junction %u | Entry %.2f m", link->nodeId, lane->length - v.distance);
+                        ImGui::Text("Sign %d | Priority %d", static_cast<int>(vehicles.approachSign(link->nodeId, lane->id)), static_cast<int>(vehicles.approachPriority(link->nodeId, lane->id)));
+                        if (vehicles.signalEnabled(link->nodeId))
                         {
-                            ImGui::Text("Next junction %u | Entry %.2f m", link->nodeId, lane->length - v.distance);
-                            ImGui::Text("Sign %d | Priority %d", static_cast<int>(vehicles.approachSign(link->nodeId, lane->id)), static_cast<int>(vehicles.approachPriority(link->nodeId, lane->id)));
-                            if (vehicles.signalEnabled(link->nodeId))
-                            {
-                                const auto signal = vehicles.signalState(link->nodeId, *lane);
-                                ImGui::Text("Signal %s | Changes in %.2fs", signal.aspect == JunctionSignal::Green ? "GREEN" : signal.aspect == JunctionSignal::Yellow ? "YELLOW" : "RED", signal.remaining);
-                            }
+                            const auto signal = vehicles.signalState(link->nodeId, *lane);
+                            ImGui::Text("Signal %s | Changes in %.2fs", signal.aspect == JunctionSignal::Green ? "GREEN" : signal.aspect == JunctionSignal::Yellow ? "YELLOW" : "RED", signal.remaining);
                         }
                     }
-                    if (ImGui::Button("Deselect"))
-                        m_selected.reset();
                 }
+                if (ImGui::Button("Deselect"))
+                    m_selected.reset();
             }
-            ImGui::End();
+        }
+        void setTool(SandboxTool tool)
+        {
+            m_tool = static_cast<int>(tool);
+            if (tool == SandboxTool::InspectVehicle)
+            {
+                m_selectedJunction = InvalidNodeId;
+                m_selectedApproach.reset();
+            }
+            else
+                m_selected.reset();
+        }
+        SandboxTool tool() const
+        {
+            return static_cast<SandboxTool>(m_tool);
+        }
+        NodeId selectedJunction() const
+        {
+            return m_selectedJunction;
+        }
+        void selectJunction(NodeId node)
+        {
+            if (m_selectedJunction != node)
+                m_selectedApproach.reset();
+            m_selectedJunction = node;
+            m_selected.reset();
+        }
+        void renderJunctionPanel(const LaneNetwork& network, VehicleSystem& vehicles)
+        {
+            // Group approaches by road and direction: signs, priorities and
+            // phases are approach controls, not individual lane properties.
+            std::map<NodeId, std::map<std::pair<SegmentId, LaneDirection>, LaneId>> nodes;
+            for (const auto& link: network.connections())
+                nodes[link.nodeId].try_emplace(std::pair{link.id.from.segmentId, link.id.from.direction}, link.id.from);
+            if (!nodes.contains(m_selectedJunction))
+            {
+                m_selectedJunction = InvalidNodeId;
+                m_selectedApproach.reset();
+            }
+            const std::string label = m_selectedJunction == InvalidNodeId ? "Select in scene" : "Junction " + std::to_string(m_selectedJunction);
+            if (ImGui::BeginCombo("Junction", label.c_str()))
+            {
+                for (const auto& [node, approaches]: nodes)
+                {
+                    const auto name = "Junction " + std::to_string(node);
+                    if (ImGui::Selectable(name.c_str(), node == m_selectedJunction))
+                        selectJunction(node);
+                }
+                ImGui::EndCombo();
+            }
+            if (m_selectedJunction == InvalidNodeId)
+            {
+                ImGui::TextWrapped("Choose the Junction tool, then click a junction centre or incoming lane mouth. You can also use the list above.");
+                return;
+            }
+            const auto node        = m_selectedJunction;
+            const auto& approaches = nodes.at(node);
+            ImGui::PushID(static_cast<int>(node));
+            ImGui::Text("%zu incoming approaches", approaches.size());
+            bool signals = vehicles.signalEnabled(node);
+            if (ImGui::Checkbox("Signalized junction", &signals))
+                vehicles.setSignalEnabled(node, signals);
+            if (signals)
+            {
+                auto plan    = vehicles.signalPlan(node);
+                bool changed = ImGui::SliderFloat("Green A", &plan.greenA, 5, 90, "%.1f s");
+                changed |= ImGui::SliderFloat("Green B", &plan.greenB, 5, 90, "%.1f s");
+                changed |= ImGui::SliderFloat("Yellow", &plan.yellow, 2, 10, "%.1f s");
+                changed |= ImGui::SliderFloat("All red", &plan.allRed, 1, 10, "%.1f s");
+                if (changed)
+                    vehicles.setSignalPlan(node, plan);
+                ImGui::TextDisabled("Signals override static signs while enabled.");
+            }
+            else
+            {
+                if (ImGui::Button("All-way STOP"))
+                    for (const auto& [key, id]: approaches)
+                    {
+                        (void) key;
+                        vehicles.setApproachPriority(node, id, ApproachPriority::Normal);
+                        vehicles.setApproachSign(node, id, JunctionSign::Stop);
+                    }
+                ImGui::SameLine();
+                if (ImGui::Button("Uncontrolled"))
+                    for (const auto& [key, id]: approaches)
+                    {
+                        (void) key;
+                        vehicles.setApproachSign(node, id, JunctionSign::None);
+                        vehicles.setApproachPriority(node, id, ApproachPriority::Normal);
+                    }
+            }
+            ImGui::SeparatorText("Incoming approaches");
+            for (const auto& [key, id]: approaches)
+            {
+                const auto* lane = network.getLane(id);
+                if (!lane)
+                    continue;
+                const std::string title = "Road " + std::to_string(key.first) + (key.second == LaneDirection::Forward ? " / forward" : " / backward");
+                const bool selected     = m_selectedApproach && m_selectedApproach->segmentId == id.segmentId && m_selectedApproach->direction == id.direction;
+                ImGui::PushID(title.c_str());
+                if (ImGui::Selectable(title.c_str(), selected))
+                    m_selectedApproach = id;
+                if (selected)
+                    ImGui::TextDisabled("Selected in world");
+                if (signals)
+                {
+                    int group = vehicles.signalGroup(node, *lane);
+                    if (ImGui::Combo("Phase", &group, "A\0B\0"))
+                        vehicles.setSignalGroup(node, id, group);
+                    const auto state = vehicles.signalState(node, *lane);
+                    const bool green = state.aspect == JunctionSignal::Green, yellow = state.aspect == JunctionSignal::Yellow;
+                    ImGui::TextColored(green ? ImVec4(.25f, .9f, .4f, 1) : yellow ? ImVec4(1, .78f, .2f, 1) : ImVec4(1, .35f, .35f, 1), "%s | %.1f s", green ? "GREEN" : yellow ? "YELLOW" : "RED", state.remaining);
+                }
+                else
+                {
+                    int sign     = static_cast<int>(vehicles.approachSign(node, id));
+                    int priority = static_cast<int>(vehicles.approachPriority(node, id));
+                    // Present the effective policy in a single control. A sign
+                    // takes precedence over a previously assigned priority.
+                    int control = sign == static_cast<int>(JunctionSign::Stop) ? 3 : sign == static_cast<int>(JunctionSign::Yield) ? 2 : priority == static_cast<int>(ApproachPriority::Priority) ? 1 : priority == static_cast<int>(ApproachPriority::Yield) ? 2 : 0;
+                    if (ImGui::Combo("Control", &control, "Normal / uncontrolled\0Priority road\0Yield / give way\0STOP\0"))
+                    {
+                        vehicles.setApproachPriority(node, id, control == 1 ? ApproachPriority::Priority : ApproachPriority::Normal);
+                        vehicles.setApproachSign(node, id, control == 2 ? JunctionSign::Yield : control == 3 ? JunctionSign::Stop : JunctionSign::None);
+                    }
+                }
+                ImGui::Separator();
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+            ImGui::TextWrapped("Changes are live. Vehicles already committed to a movement retain their existing safety protection.");
         }
 
     private:
-        int m_tool = 0;
+        int m_tool                = 0;
+        NodeId m_selectedJunction = InvalidNodeId;
+        std::optional<LaneId> m_selectedApproach;
+        SandboxAction m_confirmAction = SandboxAction::None;
+        bool m_openConfirmation       = false;
         std::optional<VehicleId> m_selected;
         std::optional<LaneId> m_hoverLane;
         char m_file[256] = "traffic_sandbox.scenario";

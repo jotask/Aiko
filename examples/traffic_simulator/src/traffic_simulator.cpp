@@ -41,7 +41,7 @@ namespace ts
             m_demand.restartScenarioTraffic();
             m_statistics=TrafficStatistics{};
             m_simulationClock=SimulationClock{};
-            m_simulationPaused=true;
+            
             m_lastSimulationUpdate={};
             m_sandbox.clearSelection();
             m_sandbox.status="Traffic restarted; current network and controls retained";
@@ -66,18 +66,18 @@ namespace ts
         m_laneNetwork=std::move(next.lanes);
         m_vehicles=std::move(next.vehicles);
         m_demand=std::move(next.demand);
-        m_editor=RoadEditor{};
+        
         m_camera->getCamera().position={0.0f,0.0f,160.0f};
         m_camera->getCamera().target={0.0f,0.0f,0.0f};
-        m_editor.setScenarioSettings(next.connectionSettings,m_network.junctionCornerRadius());
+        m_editor.resetForScenario(next.connectionSettings,m_network.junctionCornerRadius());
         m_laneConnectionEditor.clearSelection();
         m_routeInspector=RouteInspector{};
-        m_endpointEditor=TrafficEndpointEditor{};
+        m_endpointEditor.clearSelection();
         m_sandbox.clearSelection();
         m_statistics=TrafficStatistics{};
         m_simulationClock=SimulationClock{};
-        m_simulationPaused=true;
-        m_simulationSpeed=1.0f;
+        
+        
         m_lastSimulationUpdate={};
         // Force new cache generations; never reset generation counters.
         m_networksInitialized=false;
@@ -110,7 +110,7 @@ namespace ts
 
         rebuildNetworksIfNeeded();
         m_endpointEditor.update(input(), camera, viewportSize, settings.mode, m_laneNetwork, m_demand);
-        m_sandbox.update(input(),camera,viewportSize,settings.mode,m_laneNetwork,m_vehicles);
+        m_sandbox.update(input(),camera,viewportSize,settings.mode,m_network,m_laneNetwork,m_vehicles);
         const auto now = std::chrono::steady_clock::now();
         const double elapsed = m_lastSimulationUpdate == std::chrono::steady_clock::time_point{} ? 0.0 :
             std::chrono::duration<double>(now - m_lastSimulationUpdate).count();
@@ -214,36 +214,30 @@ namespace ts
             }
         }
 
-        if (!editingConnections)
-        {
-            m_routeMesh.render(renderer(), [&]()
+        if (!editingConnections && m_workspace.showRoute()) { m_routeMesh.render(renderer(), [&]()
             {
                 m_routeInspector.render(renderer(), m_laneNetwork);
             });
-            m_routeInspector.renderImgui();
+            
         }
 
-        if (!editingConnections)
-        {
-            m_vehicleMesh.render(renderer(), [&]()
+        if (m_workspace.showVehicles() || (settings.mode==RoadEditorMode::SandboxTools && m_sandbox.tool()==SandboxTool::InspectVehicle)) { m_vehicleMesh.render(renderer(), [&]()
             {
-                VehicleRenderer::render(renderer(), m_vehicles, m_laneNetwork);
-            });
-            m_endpointMesh.render(renderer(), [&]()
-            {
-                m_endpointEditor.render(renderer(), m_laneNetwork, m_demand, settings.mode, m_vehicles);
-                m_sandbox.render(renderer(),m_laneNetwork,m_vehicles);
-            });
-            m_endpointEditor.renderImgui(m_demand, m_vehicles, m_laneNetwork, m_simulationPaused, m_simulationSpeed, m_simulationClock);
+                VehicleRenderer::render(renderer(),m_vehicles,m_laneNetwork); });
         }
-
-        m_editor.renderImgui(m_network);
-        m_sandbox.imgui(m_editor,m_vehicles,m_laneNetwork,m_statistics);
-
-        if (editingConnections)
         {
-            m_laneConnectionEditor.renderImgui(m_laneNetwork, m_trafficManager);
+            m_endpointMesh.render(renderer(),[&]()
+            {
+                if (m_workspace.showWorldOverlays() || settings.mode==RoadEditorMode::PlaceSpawner || settings.mode==RoadEditorMode::PlaceReceiver)
+                    m_endpointEditor.render(renderer(),m_laneNetwork,m_demand,settings.mode,m_vehicles);
+                m_sandbox.render(renderer(),m_network,m_laneNetwork,m_vehicles);
+            });
+            
         }
+
+        m_workspace.render(m_editor,m_laneConnectionEditor,m_endpointEditor,m_sandbox,
+            m_routeInspector,m_network,m_trafficManager,m_laneNetwork,m_demand,m_vehicles,
+            m_statistics,m_simulationClock,m_simulationPaused,m_simulationSpeed);
     }
 
 }

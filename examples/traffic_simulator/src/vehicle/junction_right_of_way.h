@@ -81,8 +81,8 @@ namespace ts
 
         // Pairwise precedence is NOT a valid std::sort comparator: four-way
         // yielding may form a cycle. Build a directed graph instead.
-        template<class Conflicts,class MergeTie=bool(*)(std::size_t,std::size_t)>
-        [[nodiscard]] static std::vector<std::size_t> order(std::span<const RightOfWayRequest> requests, Conflicts&& conflicts, bool acceptGaps=false, std::size_t* gapCount=nullptr, MergeTie mergeTie=+[](std::size_t,std::size_t){return false;})
+        template<class Conflicts, class MergeTie = bool (*)(std::size_t, std::size_t)>
+        [[nodiscard]] static std::vector<std::size_t> order(std::span<const RightOfWayRequest> requests, Conflicts&& conflicts, bool acceptGaps = false, std::size_t* gapCount = nullptr, MergeTie mergeTie = +[](std::size_t, std::size_t) { return false; })
         {
             const auto n = requests.size();
             std::vector<std::vector<std::size_t>> edges(n);
@@ -95,8 +95,10 @@ namespace ts
                     if (!conflicts(i, j))
                         continue;
                     int p         = precedence(requests[i], requests[j]);
-                    const auto& a=requests[i]; const auto& b=requests[j];
-                    if (mergeTie(i,j) && a.priority==b.priority && !a.stopControlled && !b.stopControlled) p=0;
+                    const auto& a = requests[i];
+                    const auto& b = requests[j];
+                    if (mergeTie(i, j) && a.priority == b.priority && !a.stopControlled && !b.stopControlled)
+                        p = 0;
                     // A lower-precedence approach can go first if it can clear
                     // before the higher-precedence vehicle arrives. Never invert
                     // the order of two STOP approaches using a forecast.

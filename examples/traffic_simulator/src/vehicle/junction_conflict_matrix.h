@@ -75,11 +75,12 @@ namespace ts
         }
         [[nodiscard]] bool validMovement(NodeId node, const LaneConnectionId& id) const
         {
-            const auto group=m_nodes.find(node);
-            if (group==m_nodes.end()) return false;
-            const auto& g=group->second;
-            const auto it=g.indices.find(key(id));
-            return it!=g.indices.end() && g.movements[it->second].valid;
+            const auto group = m_nodes.find(node);
+            if (group == m_nodes.end())
+                return false;
+            const auto& g = group->second;
+            const auto it = g.indices.find(key(id));
+            return it != g.indices.end() && g.movements[it->second].valid;
         }
         std::size_t pairCount() const
         {

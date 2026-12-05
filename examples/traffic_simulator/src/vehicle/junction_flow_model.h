@@ -1,6 +1,7 @@
 #pragma once
 
 #include "junction_right_of_way.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -16,10 +17,9 @@ namespace ts
     public:
         static bool canRevoke(float speed, float stopDistance, float braking)
         {
-            if (!std::isfinite(speed) || speed < 0.0f ||
-                !std::isfinite(stopDistance) || !std::isfinite(braking) || braking <= 0.0f)
+            if (!std::isfinite(speed) || speed < 0.0f || !std::isfinite(stopDistance) || !std::isfinite(braking) || braking <= 0.0f)
                 return false;
-            const double required = double(speed)*speed/(2.0*braking) + speed + 0.5;
+            const double required = double(speed) * speed / (2.0 * braking) + speed + 0.5;
             return double(stopDistance) > required;
         }
 
@@ -29,22 +29,22 @@ namespace ts
         {
             if (!std::isfinite(distance) || !std::isfinite(braking) || braking <= 0.0f)
                 return 0.0f;
-            return static_cast<float>(std::min(double(std::numeric_limits<float>::max()),
-                std::sqrt(2.0*double(braking)*std::max(0.0,double(distance)))));
+            return static_cast<float>(std::min(double(std::numeric_limits<float>::max()), std::sqrt(2.0 * double(braking) * std::max(0.0, double(distance)))));
         }
 
         template<class Requests, class Conflicts>
         static bool retainSpeculativeGrant(const Requests& ordered, std::size_t i, Conflicts&& conflicts)
         {
-            const auto& r=ordered[i];
-            if (!r.mayRevoke) return true;
+            const auto& r = ordered[i];
+            if (!r.mayRevoke)
+                return true;
             // Requests are already ordered by RightOfWayModel, including gap
             // acceptance. Do not undo a gap that legitimately put yield first.
-            for (std::size_t j=0; j<i; ++j)
+            for (std::size_t j = 0; j < i; ++j)
             {
-                const auto& other=ordered[j];
-                if (other.node==r.node && other.priority.priority>r.priority.priority &&
-                    conflicts(other,r)) return false;
+                const auto& other = ordered[j];
+                if (other.node == r.node && other.priority.priority > r.priority.priority && conflicts(other, r))
+                    return false;
             }
             return true;
         }

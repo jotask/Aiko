@@ -572,13 +572,8 @@ namespace ts
         renderEndpoints(ctx, lanes, traffic);
     }
 
-    void LaneConnectionEditor::renderImgui(const LaneNetwork& lanes, TrafficManager& traffic)
+    void LaneConnectionEditor::renderPanel(const LaneNetwork& lanes, TrafficManager& traffic)
     {
-        if (!ImGui::Begin("Traffic Manager"))
-        {
-            ImGui::End();
-            return;
-        }
 
         ImGui::TextDisabled("Left click: Select / Toggle");
         ImGui::TextDisabled("Right click: Cancel selection");
@@ -604,7 +599,6 @@ namespace ts
             ImGui::Separator();
             ImGui::TextDisabled("Select a junction to edit its connections.");
 
-            ImGui::End();
             return;
         }
 
@@ -746,8 +740,6 @@ namespace ts
             ImGui::Separator();
             ImGui::TextWrapped("%s", m_statusMessage.c_str());
         }
-
-        ImGui::End();
     }
 
 }

@@ -183,65 +183,14 @@ namespace ts
         }
     }
 
-    void RoadEditor::renderImgui(RoadNetwork& network)
+    void RoadEditor::renderSelectionPanel(RoadNetwork& network)
     {
-        if (ImGui::Begin("Road Editor") == false)
+        ImGui::TextDisabled("Select a road or junction in the scene.");
+        if (const auto* node = network.getNode(m_selectedNodeId))
         {
-            ImGui::End();
-            return;
+            ImGui::Text("Node %u", node->id);
+            ImGui::Text("Position %.2f, %.2f m", node->position.x, node->position.y);
         }
-
-        ImGui::Text("Mouse World: %.2f, %.2f", m_mouseWorldPosition.x, m_mouseWorldPosition.y);
-        ImGui::Text("Hovered Node: %u", m_hoveredNodeId);
-        ImGui::Text("Selected Node: %u", m_selectedNodeId);
-        ImGui::Text("Dragged Node: %u", m_draggedNodeId);
-        ImGui::Text("Dragging: %s", m_isDragging ? "Yes" : "No");
-
-        if (ImGui::CollapsingHeader("Camera"))
-        {
-            ImGui::SliderFloat("Pan Speed", &m_settings.cameraPanSpeed, 0.1f, 3.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Zoom Speed", &m_settings.cameraZoomSpeed, 0.01f, 0.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Minimum Zoom Distance", &m_settings.cameraMinZoom, 1.0f, 50.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Maximum Zoom Distance", &m_settings.cameraMaxZoom, 50.0f, 500.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::Checkbox("Zoom to Cursor", &m_settings.zoomToCursor);
-
-            ImGui::Separator();
-
-            ImGui::TextDisabled("Middle Mouse: Pan");
-            ImGui::TextDisabled("Mouse Wheel: Zoom");
-        }
-
-        if (ImGui::CollapsingHeader("Deletion"))
-        {
-            ImGui::SliderFloat("Road Pick Tolerance", &m_settings.segmentPickTolerancePixels, 0.0f, 20.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::TextDisabled("Deleting a node removes connected roads.");
-        }
-
-        if (ImGui::CollapsingHeader("Automatic Lane Connections", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            auto& settings = m_settings.laneConnectionSettings;
-
-            ImGui::Checkbox("Show Connections", &m_settings.showLaneConnections);
-
-            ImGui::SeparatorText("Allowed Movements");
-
-            ImGui::Checkbox("Straight", &settings.allowStraight);
-            ImGui::Checkbox("Left Turns", &settings.allowLeftTurns);
-            ImGui::Checkbox("Right Turns", &settings.allowRightTurns);
-            ImGui::Checkbox("U-Turns", &settings.allowUTurns);
-
-            ImGui::SeparatorText("Geometry");
-
-            ImGui::SliderFloat("Connection Handle Scale", &settings.handleScale, 0.25f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Connection Sample Spacing", &settings.sampleSpacing, 0.1f, 1.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::Checkbox("Validate Junction Containment", &settings.validateJunctionContainment);
-
-            ImGui::SeparatorText("Turn Classification");
-
-            ImGui::SliderFloat("Straight Angle Threshold", &settings.straightAngleThreshold, 5.0f, 60.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("U-Turn Angle Threshold", &settings.uTurnAngleThreshold, 120.0f, 180.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
-        }
-
         if (ImGui::CollapsingHeader("Selected Road", ImGuiTreeNodeFlags_DefaultOpen))
         {
             const RoadSegment* segment = network.getSegment(m_selectedSegmentId);
@@ -349,6 +298,37 @@ namespace ts
                 }
             }
         }
+    }
+
+    void RoadEditor::renderConstructionPanel(RoadNetwork& network)
+    {
+        if (ImGui::CollapsingHeader("Road Profile", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            RoadProfile profile = m_settings.roadProfile;
+
+            int forward  = static_cast<int>(profile.forwardLaneCount);
+            int backward = static_cast<int>(profile.backwardLaneCount);
+
+            ImGui::SliderInt("Forward Lanes", &forward, 0, 6);
+            ImGui::SliderInt("Backward Lanes", &backward, 0, 6);
+
+            profile.forwardLaneCount  = static_cast<uint32_t>(forward);
+            profile.backwardLaneCount = static_cast<uint32_t>(backward);
+
+            ImGui::SliderFloat("Lane Width", &profile.laneWidth, 2.0f, 5.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Shoulder Width", &profile.shoulderWidth, 0.0f, 3.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Speed Limit", &profile.speedLimitKmh, 5.0f, 130.0f, "%.0f km/h", ImGuiSliderFlags_AlwaysClamp);
+
+            if (profile.isValid())
+            {
+                m_settings.roadProfile = profile;
+            }
+
+            ImGui::Separator();
+
+            ImGui::Text("Total Lanes: %u", m_settings.roadProfile.laneCount());
+            ImGui::Text("Total Width: %.2f m", m_settings.roadProfile.totalWidth());
+        }
 
         if (ImGui::CollapsingHeader("Road Shape", ImGuiTreeNodeFlags_DefaultOpen))
         {
@@ -378,6 +358,107 @@ namespace ts
             ImGui::SliderFloat("Handle Pick Radius", &m_settings.controlHandlePickRadiusPixels, 4.0f, 30.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
         }
 
+        if (ImGui::CollapsingHeader("Construction", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            ImGui::Checkbox("Continuous Construction", &m_settings.continuousConstruction);
+            ImGui::SliderFloat("Minimum Road Length", &m_settings.minimumRoadLength, 0.1f, 20.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Show Road Preview", &m_settings.showRoadPreview);
+            ImGui::Checkbox("Show Preview Dimensions", &m_settings.showPreviewDimensions);
+
+            if (m_constructionStart.has_value())
+            {
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(0.9f, 0.8f, 0.3f, 1.0f), "Construction active");
+
+                if (m_settings.showPreviewDimensions && m_constructionEnd.has_value())
+                {
+                    const float length = aiko::math::length(m_constructionEnd->position - m_constructionStart->position);
+                    ImGui::Text("Length: %.2f m", length);
+                    ImGui::Text("Width: %.2f m", m_settings.roadProfile.totalWidth());
+                }
+
+                if (ImGui::Button("Cancel Construction"))
+                {
+                    cancelConstruction();
+                }
+            }
+
+            ImGui::Separator();
+
+            ImGui::TextDisabled("Left Click: Build road");
+            ImGui::TextDisabled("Right Click: Cancel construction");
+        }
+
+        if (ImGui::CollapsingHeader("Interaction", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            ImGui::Checkbox("Snap to Grid", &m_settings.snapToGrid);
+
+            if (m_settings.snapToGrid)
+            {
+            }
+
+            ImGui::Checkbox("Snap to Nodes", &m_settings.nodeSnapEnabled);
+
+            if (m_settings.nodeSnapEnabled)
+            {
+                ImGui::SliderFloat("Snap Distance", &m_settings.nodeSnapDistance, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+            }
+
+            ImGui::SliderFloat("Selection Radius", &m_settings.nodePickRadiusPixels, 3.0f, 30.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Drag Threshold", &m_settings.dragThresholdPixels, 0.0f, 15.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+        }
+
+        if (ImGui::CollapsingHeader("Deletion"))
+        {
+            ImGui::SliderFloat("Road Pick Tolerance", &m_settings.segmentPickTolerancePixels, 0.0f, 20.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextDisabled("Deleting a node removes connected roads.");
+        }
+    }
+
+    void RoadEditor::renderViewPanel()
+    {
+        if (ImGui::CollapsingHeader("Visualization", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            ImGui::Checkbox("Show Grid", &m_settings.showGrid);
+            ImGui::Checkbox("Show Lane Network", &m_settings.showLaneNetwork);
+
+            if (m_settings.showGrid)
+            {
+
+                ImGui::SliderFloat("Grid Size", &m_settings.gridSize, 0.25f, 10.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("Grid Extent", &m_settings.gridExtent, 10.0f, 500.0f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+
+                int interval = static_cast<int>(m_settings.majorGridInterval);
+                if (ImGui::SliderInt("Major Grid Interval", &interval, 2, 10, "%d", ImGuiSliderFlags_AlwaysClamp))
+                {
+                    m_settings.majorGridInterval = static_cast<uint32_t>(interval);
+                }
+
+                ImGui::Checkbox("Show Grid Axes", &m_settings.showGridAxes);
+            }
+
+            ImGui::Checkbox("Show Nodes", &m_settings.renderSettings.showNodes);
+            ImGui::Checkbox("Show Lane Markings", &m_settings.renderSettings.showLaneMarkings);
+            ImGui::Checkbox("Show Direction Arrows", &m_settings.renderSettings.showDirectionArrows);
+        }
+
+        if (ImGui::CollapsingHeader("Camera"))
+        {
+            ImGui::SliderFloat("Pan Speed", &m_settings.cameraPanSpeed, 0.1f, 3.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Zoom Speed", &m_settings.cameraZoomSpeed, 0.01f, 0.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Minimum Zoom Distance", &m_settings.cameraMinZoom, 1.0f, 50.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Maximum Zoom Distance", &m_settings.cameraMaxZoom, 50.0f, 500.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Zoom to Cursor", &m_settings.zoomToCursor);
+
+            ImGui::Separator();
+
+            ImGui::TextDisabled("Middle Mouse: Pan");
+            ImGui::TextDisabled("Mouse Wheel: Zoom");
+        }
+    }
+
+    void RoadEditor::renderNetworkPanel(RoadNetwork& network)
+    {
         if (ImGui::CollapsingHeader("Network", ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::Text("Nodes: %zu", network.nodes().size());
@@ -415,141 +496,30 @@ namespace ts
             }
         }
 
-        if (ImGui::CollapsingHeader("Tools", ImGuiTreeNodeFlags_DefaultOpen))
+        if (ImGui::CollapsingHeader("Automatic Lane Connections", ImGuiTreeNodeFlags_DefaultOpen))
         {
+            auto& settings = m_settings.laneConnectionSettings;
 
-            if (ImGui::RadioButton("Select / Move", m_settings.mode == RoadEditorMode::Select))
-            {
-                m_settings.mode = RoadEditorMode::Select;
-            }
-            if (ImGui::RadioButton("Create Road", m_settings.mode == RoadEditorMode::CreateRoad))
-            {
-                m_settings.mode = RoadEditorMode::CreateRoad;
-            }
-            if (ImGui::RadioButton("Delete", m_settings.mode == RoadEditorMode::Delete))
-            {
-                m_settings.mode = RoadEditorMode::Delete;
-            }
-            if (ImGui::RadioButton("Lane Connections##EditorMode", m_settings.mode == RoadEditorMode::LaneConnections))
-            {
-                m_settings.mode = RoadEditorMode::LaneConnections;
-            }
-            if (ImGui::RadioButton("Place Spawner", m_settings.mode == RoadEditorMode::PlaceSpawner))
-            {
-                m_settings.mode = RoadEditorMode::PlaceSpawner;
-            }
-            if (ImGui::RadioButton("Place Receiver", m_settings.mode == RoadEditorMode::PlaceReceiver))
-            {
-                m_settings.mode = RoadEditorMode::PlaceReceiver;
-            }
-            if (ImGui::RadioButton("Sandbox tools", m_settings.mode == RoadEditorMode::SandboxTools))
-                m_settings.mode = RoadEditorMode::SandboxTools;
+            ImGui::Checkbox("Show Connections", &m_settings.showLaneConnections);
+
+            ImGui::SeparatorText("Allowed Movements");
+
+            ImGui::Checkbox("Straight", &settings.allowStraight);
+            ImGui::Checkbox("Left Turns", &settings.allowLeftTurns);
+            ImGui::Checkbox("Right Turns", &settings.allowRightTurns);
+            ImGui::Checkbox("U-Turns", &settings.allowUTurns);
+
+            ImGui::SeparatorText("Geometry");
+
+            ImGui::SliderFloat("Connection Handle Scale", &settings.handleScale, 0.25f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Connection Sample Spacing", &settings.sampleSpacing, 0.1f, 1.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Validate Junction Containment", &settings.validateJunctionContainment);
+
+            ImGui::SeparatorText("Turn Classification");
+
+            ImGui::SliderFloat("Straight Angle Threshold", &settings.straightAngleThreshold, 5.0f, 60.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("U-Turn Angle Threshold", &settings.uTurnAngleThreshold, 120.0f, 180.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
         }
-
-        if (ImGui::CollapsingHeader("Road Profile", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            RoadProfile profile = m_settings.roadProfile;
-
-            int forward  = static_cast<int>(profile.forwardLaneCount);
-            int backward = static_cast<int>(profile.backwardLaneCount);
-
-            ImGui::SliderInt("Forward Lanes", &forward, 0, 6);
-            ImGui::SliderInt("Backward Lanes", &backward, 0, 6);
-
-            profile.forwardLaneCount  = static_cast<uint32_t>(forward);
-            profile.backwardLaneCount = static_cast<uint32_t>(backward);
-
-            ImGui::SliderFloat("Lane Width", &profile.laneWidth, 2.0f, 5.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Shoulder Width", &profile.shoulderWidth, 0.0f, 3.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Speed Limit", &profile.speedLimitKmh, 5.0f, 130.0f, "%.0f km/h", ImGuiSliderFlags_AlwaysClamp);
-
-            if (profile.isValid())
-            {
-                m_settings.roadProfile = profile;
-            }
-
-            ImGui::Separator();
-
-            ImGui::Text("Total Lanes: %u", m_settings.roadProfile.laneCount());
-            ImGui::Text("Total Width: %.2f m", m_settings.roadProfile.totalWidth());
-        }
-
-        if (ImGui::CollapsingHeader("Interaction", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            ImGui::Checkbox("Snap to Grid", &m_settings.snapToGrid);
-
-            if (m_settings.snapToGrid)
-            {
-            }
-
-            ImGui::Checkbox("Snap to Nodes", &m_settings.nodeSnapEnabled);
-
-            if (m_settings.nodeSnapEnabled)
-            {
-                ImGui::SliderFloat("Snap Distance", &m_settings.nodeSnapDistance, 0.1f, 5.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            }
-
-            ImGui::SliderFloat("Selection Radius", &m_settings.nodePickRadiusPixels, 3.0f, 30.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Drag Threshold", &m_settings.dragThresholdPixels, 0.0f, 15.0f, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
-        }
-
-        if (ImGui::CollapsingHeader("Visualization", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            ImGui::Checkbox("Show Grid", &m_settings.showGrid);
-            ImGui::Checkbox("Show Lane Network", &m_settings.showLaneNetwork);
-
-            if (m_settings.showGrid)
-            {
-
-                ImGui::SliderFloat("Grid Size", &m_settings.gridSize, 0.25f, 10.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-                ImGui::SliderFloat("Grid Extent", &m_settings.gridExtent, 10.0f, 100.0f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
-
-                int interval = static_cast<int>(m_settings.majorGridInterval);
-                if (ImGui::SliderInt("Major Grid Interval", &interval, 2, 10), ImGuiSliderFlags_AlwaysClamp)
-                {
-                    m_settings.majorGridInterval = static_cast<uint32_t>(interval);
-                }
-
-                ImGui::Checkbox("Show Grid Axes", &m_settings.showGridAxes);
-            }
-
-            ImGui::Checkbox("Show Nodes", &m_settings.renderSettings.showNodes);
-            ImGui::Checkbox("Show Lane Markings", &m_settings.renderSettings.showLaneMarkings);
-            ImGui::Checkbox("Show Direction Arrows", &m_settings.renderSettings.showDirectionArrows);
-        }
-
-        if (ImGui::CollapsingHeader("Construction", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            ImGui::Checkbox("Continuous Construction", &m_settings.continuousConstruction);
-            ImGui::SliderFloat("Minimum Road Length", &m_settings.minimumRoadLength, 0.1f, 20.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::Checkbox("Show Road Preview", &m_settings.showRoadPreview);
-            ImGui::Checkbox("Show Preview Dimensions", &m_settings.showPreviewDimensions);
-
-            if (m_constructionStart.has_value())
-            {
-                ImGui::Separator();
-                ImGui::TextColored(ImVec4(0.9f, 0.8f, 0.3f, 1.0f), "Construction active");
-
-                if (m_settings.showPreviewDimensions && m_constructionEnd.has_value())
-                {
-                    const float length = aiko::math::length(m_constructionEnd->position - m_constructionStart->position);
-                    ImGui::Text("Length: %.2f m", length);
-                    ImGui::Text("Width: %.2f m", m_settings.roadProfile.totalWidth());
-                }
-
-                if (ImGui::Button("Cancel Construction"))
-                {
-                    cancelConstruction();
-                }
-            }
-
-            ImGui::Separator();
-
-            ImGui::TextDisabled("Left Click: Build road");
-            ImGui::TextDisabled("Right Click: Cancel construction");
-        }
-
-        ImGui::End();
     }
 
     aiko::vec2 RoadEditor::screenToWorld(aiko::vec2 screenPosition, aiko::ivec2 viewportSize, const aiko::Camera& camera)

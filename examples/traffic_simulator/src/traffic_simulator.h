@@ -3,6 +3,7 @@
 #include "editor/lane_connection_editor.h"
 #include "editor/road_editor.h"
 #include "editor/sandbox_editor.h"
+#include "editor/traffic_editor_workspace.h"
 #include "editor/traffic_endpoint_editor.h"
 #include "lane/lane_network.h"
 #include "navigation/route_inspector.h"
@@ -35,6 +36,7 @@ namespace ts
         void rebuildNetworksIfNeeded();
         void processSandboxAction();
         SandboxEditor m_sandbox;
+        TrafficEditorWorkspace m_workspace;
         ScenarioPreset m_activePreset = ScenarioPreset::Empty;
         std::string m_loadedScenario;
         TrafficStatistics m_statistics;

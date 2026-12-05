@@ -13,7 +13,10 @@ namespace ts
         SignalHeld,
         ExitBlocked,
         Precedence,
-        Conflict, Granted, Crossing, Continuation
+        Conflict,
+        Granted,
+        Crossing,
+        Continuation
     };
     struct VehicleDiagnostics
     {
@@ -47,8 +50,10 @@ namespace ts
                 return "Conflicting reserved movement";
             case JunctionDecision::Granted:
                 return "Movement granted";
-            case JunctionDecision::Crossing: return "Crossing junction";
-            case JunctionDecision::Continuation: return "Free road continuation (no junction permission required)";
+            case JunctionDecision::Crossing:
+                return "Crossing junction";
+            case JunctionDecision::Continuation:
+                return "Free road continuation (no junction permission required)";
             default:
                 return "No junction restriction recorded";
         }

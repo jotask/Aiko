@@ -22,13 +22,9 @@ namespace ts
             calculate();
         }
 
-        void renderImgui()
+        void renderPanel()
         {
-            if (!ImGui::Begin("Route Inspector"))
-            {
-                ImGui::End();
-                return;
-            }
+
             ImGui::Text("Graph lanes: %zu", m_graph.vertices().size());
             ImGui::Text("Graph edges: %zu", m_graph.edgeCount());
             ImGui::Checkbox("Show route", &m_showRoute);
@@ -55,7 +51,6 @@ namespace ts
                 ImGui::TextUnformatted("No route: check lane directions and junction connections.");
             else
                 ImGui::TextUnformatted("Choose an origin and destination lane.");
-            ImGui::End();
         }
 
         // Template keeps the renderer dependency out of the navigation headers.
