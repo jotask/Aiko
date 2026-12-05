@@ -327,8 +327,15 @@ namespace ts
                     m_journeys.block(r->id, JourneyBlock::NoRoute);
                     continue;
                 }
+                const unsigned policyRoll = static_cast<unsigned>(journeyDraw(m_runSeed, q.source, q.origin == JourneyOrigin::Spawner ? q.streamSequence : r->id) % 100);
+                trip                      = vehicles.applyDrivingPolicy(*trip, network, policyRoll, q.type);
+                if (!trip)
+                {
+                    m_journeys.block(r->id, JourneyBlock::NoRoute);
+                    continue;
+                }
                 const double metres = trip->route.length;
-                if (!vehicles.spawn(std::move(*trip), source, q.destination, q.desiredSpeed, network, q.type, q.style))
+                if (!vehicles.spawn(std::move(*trip), source, q.destination, q.desiredSpeed, network, q.type, q.style, policyRoll))
                 {
                     m_journeys.block(r->id, JourneyBlock::EntryFull);
                     continue;

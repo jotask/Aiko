@@ -31,5 +31,6 @@ namespace ts
         float lateralAcceleration = 2.5f;
         std::optional<LaneChange> laneChange;
         float laneChangeCooldown = 0.0f;
+        unsigned policyRoll      = 0; // stable journey percentile, not admission order
     };
 }

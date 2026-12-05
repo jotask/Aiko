@@ -2,6 +2,7 @@
 
 #include "scenario/scenario_persistence.h"
 #include "simulation/simulation_world.h"
+#include "simulation/policy_experiment.h"
 #include "vehicle/vehicle_dynamics.h"
 #include "demand/journey_ledger.h"
 #include <charconv>
@@ -120,16 +121,44 @@ namespace
             SimulationWorld w;if(!buildScenario(preset,w,error)){std::cerr<<error<<'\n';pass=false;continue;}
             pass &= expect(run(w,2400,true)&&w.demand.totalArrived()>0,ScenarioNames[static_cast<int>(preset)]);
         }
+        // Curved lanes use different arc lengths at identical road stations.
+        Lane from{},to{};from.id={1,LaneDirection::Forward,0};to.id={1,LaneDirection::Forward,1};
+        from.startNodeId=to.startNodeId=1;from.endNodeId=to.endNodeId=2;from.width=to.width=3.5f;
+        for(unsigned i=0;i<=16;++i)
+        {
+            const float a=static_cast<float>(i)*.04f;const aiko::vec2 t{-std::sin(a),std::cos(a)};
+            from.samples.push_back({{50*std::cos(a),50*std::sin(a)},t,50*a});
+            to.samples.push_back({{53.5f*std::cos(a),53.5f*std::sin(a)},t,53.5f*a});
+        }
+        from.length=from.samples.back().distance;to.length=to.samples.back().distance;
+        auto station=LaneStationMap::build(from,to);
+        pass &= expect(station&&std::abs(station->target(10)-10.7f)<.001f&&std::abs(station->target(from.length)-to.length)<.001f,"curved lane station mapping");
+        if(station)
+        {
+            LaneChange change{};change.startDistance=5;change.length=15;change.stationMap=*station;
+            auto endPose=sampleLaneChange(from,to,change,20),targetPose=LaneSampler::sample(to.samples,station->target(20));
+            pass &= expect(endPose&&targetPose&&std::hypot(endPose->position.x-targetPose->position.x,endPose->position.y-targetPose->position.y)<.001f,"curved lane change endpoint continuity");
+        }
+        DrivingPolicy policy{};policy.roundabout=RoundaboutLanePolicy::ExitAware;policy.compliance=50;policy.trucksOutside=true;
+        pass &= expect(policy.effective(12,VehicleType::Car)==RoundaboutLanePolicy::ExitAware&&policy.effective(75,VehicleType::Car)==RoundaboutLanePolicy::Legacy&&policy.effective(12,VehicleType::LightTruck)==RoundaboutLanePolicy::OutsideOnly,"stable compliance and truck restriction");
+        SimulationWorld ringA,ringB;
+        if(!buildScenario(ScenarioPreset::MultilaneRoundabout,ringA,error)||!buildScenario(ScenarioPreset::MultilaneRoundabout,ringB,error))
+        {std::cerr<<error<<'\n';return false;}
+        ringA.restartTraffic();ringB.restartTraffic();setExperimentMode(ringA,RoundaboutLanePolicy::OutsideOnly);setExperimentMode(ringB,RoundaboutLanePolicy::ExitAware);
+        pass &= expect(!ringA.vehicles.roundabouts().empty()&&!ringB.vehicles.roundabouts().empty(),"multilane roundabout registration");
+        pass &= expect(run(ringA,4800,true)&&run(ringB,4800,true)&&sameExternalDemand(ringA.demand.journeys(),ringB.demand.journeys()),"paired policies receive identical external demand");
+        pass &= expect(ringA.demand.totalArrived()>0&&ringB.demand.totalArrived()>0&&ringA.statistics.latest().ringInnerVehicleSeconds<.001,"outside-only policy serves traffic without inner lane use");
+        pass &= expect(ringB.statistics.latest().ringInnerVehicleSeconds>0,"exit-aware policy uses inner lane");
         return pass;
     }
 }
 int ts::runSimulationCli(int argc, char** argv)
 {
     using namespace ts;
-    std::string scenario,audit="traffic_audit.csv",journeys="traffic_journeys.csv";
+    std::string scenario,audit="traffic_audit.csv",journeys="traffic_journeys.csv",comparePrefix,policyName;
     unsigned preset=static_cast<unsigned>(ScenarioPreset::IDM);std::uint64_t seconds=120,seed=42;
     bool explicitSeed=false,check=false,explicitPreset=false;
-    const auto usage=[](){std::cout<<"TrafficSimulator --headless [--preset N | --scenario FILE] [--seconds N] [--seed N] [--audit FILE] [--journeys FILE] [--check]\n  (no arguments) Open the graphical editor\n  --test         Run regression scenarios (--self-test is an alias)\n  --list         List presets\n";};
+    const auto usage=[](){std::cout<<"TrafficSimulator --headless [--preset N | --scenario FILE] [--seconds N] [--seed N] [--audit FILE] [--journeys FILE] [--check]\n  (no arguments) Open the graphical editor\n  --test         Run regression scenarios (--self-test is an alias)\n  --list         List presets\n  --policy legacy|outside|exit-aware\n  --compare-roundabout PREFIX  Run both policies on identical demand and export five CSV files\n";};
     // argv[0] remains the executable name. --headless is an optional mode marker.
     const int first = argc > 1 && std::string_view(argv[1]) == "--headless" ? 2 : 1;
     for (int i = first; i < argc; ++i)
@@ -141,6 +170,8 @@ int ts::runSimulationCli(int argc, char** argv)
         if(arg=="--check"){check=true;continue;}
         if(i+1>=argc){usage();return 2;}const std::string_view value=argv[++i];
         if(arg=="--scenario")scenario=value;
+        else if(arg=="--compare-roundabout")comparePrefix=value;
+        else if(arg=="--policy")policyName=value;
         else if(arg=="--audit")audit=value;
         else if(arg=="--journeys")journeys=value;
         else if(arg=="--preset" && parse(value,preset))explicitPreset=true;
@@ -149,11 +180,31 @@ int ts::runSimulationCli(int argc, char** argv)
         else {usage();return 2;}
     }
     if(preset>=std::size(ScenarioNames)||seconds==0||seconds>604800||(!scenario.empty()&&explicitPreset)||audit==journeys){usage();return 2;}
+    if(!comparePrefix.empty()&&!policyName.empty()){usage();return 2;}
+    if(!comparePrefix.empty()&&scenario.empty()&&!explicitPreset)preset=static_cast<unsigned>(ScenarioPreset::MultilaneRoundabout);
     SimulationWorld world;std::string error;
     const bool loaded=scenario.empty()?buildScenario(static_cast<ScenarioPreset>(preset),world,error):ScenarioPersistence::load(scenario,world,error);
     if(!loaded){std::cerr<<error<<'\n';return 1;}
     if(explicitSeed)world.demand.setSeed(seed);
     world.restartTraffic();
+    if(!comparePrefix.empty())
+    {
+        if(world.vehicles.roundabouts().empty()){std::cerr<<"Register a roundabout in the scenario first\n";return 2;}
+        SimulationWorld other=world;
+        setExperimentMode(world,RoundaboutLanePolicy::OutsideOnly);setExperimentMode(other,RoundaboutLanePolicy::ExitAware);
+        if(!run(world,seconds*20,check)||!run(other,seconds*20,check))return 1;
+        if(!writePolicyComparison(world,other,comparePrefix)){std::cerr<<"Comparison failed: demand mismatch or export error\n";return 1;}
+        std::cout<<"Equal external demand; comparison exported to "<<comparePrefix<<"_comparison.csv\n";return 0;
+    }
+    if(!policyName.empty())
+    {
+        auto policy=world.vehicles.drivingPolicy();
+        if(policyName=="legacy")policy.roundabout=RoundaboutLanePolicy::Legacy;
+        else if(policyName=="outside")policy.roundabout=RoundaboutLanePolicy::OutsideOnly;
+        else if(policyName=="exit-aware")policy.roundabout=RoundaboutLanePolicy::ExitAware;
+        else {usage();return 2;}
+        world.vehicles.setDrivingPolicy(policy);
+    }
     if(!run(world,seconds*20,check))return 1;
     const auto& c=world.demand.journeys().counts();
     std::cout<<"ticks="<<world.ticks<<" seed="<<world.demand.seed()<<" requested="<<c.requested<<" pending="<<c.pending<<" active="<<c.active<<" arrived="<<c.arrived<<" cancelled="<<c.cancelled<<" rejected="<<c.rejected<<" mean_queue_s="<<c.meanQueue()<<" mean_travel_s="<<c.meanTravel()<<'\n';

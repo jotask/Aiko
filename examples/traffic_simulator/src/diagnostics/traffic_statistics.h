@@ -15,6 +15,7 @@ namespace ts
         std::uint64_t spawned = 0, arrived = 0, cancelled = 0, laneChanges = 0;
         float meanKmh = 0;
         JourneyCounts journeys{};
+        double ringOuterVehicleSeconds = 0, ringInnerVehicleSeconds = 0;
         double delayVehicleSeconds = 0; // cumulative time stopped, not free-flow travel delay
     };
     class TrafficStatistics
@@ -36,6 +37,18 @@ namespace ts
                     ++stopped;
             m_time += dt;
             m_delay += dt * stopped;
+            for (const auto& v: vehicles.vehicles())
+                if (v.part == VehiclePathPart::Lane && v.laneIndex < v.trip.route.lanes.size())
+                {
+                    const auto& lane = v.trip.route.lanes[v.laneIndex];
+                    if (const auto* ring = roundaboutFor(vehicles.roundabouts(), lane))
+                    {
+                        if (ring->sector(lane)->inward(lane) == 0)
+                            m_outer += dt;
+                        else
+                            m_inner += dt;
+                    }
+                }
             if (m_time + 1e-5 < m_next)
                 return;
             m_next += 1.0;
@@ -54,15 +67,17 @@ namespace ts
             }
             if (s.active)
                 s.meanKmh /= static_cast<float>(s.active);
-            s.journeys   = demand.journeys().counts();
-            s.spawned    = demand.totalSpawned();
-            s.arrived    = demand.totalArrived();
-            s.conflicts  = vehicles.junctionWaitingCount();
-            s.blocked    = vehicles.junctionBlockedExitCount();
-            s.stopHeld   = vehicles.junctionStopWaitingCount();
-            s.signalHeld = vehicles.junctionSignalWaitingCount();
-            s.precedence = vehicles.junctionPrecedenceWaitingCount();
-            m_latest     = s;
+            s.journeys                = demand.journeys().counts();
+            s.ringOuterVehicleSeconds = m_outer;
+            s.ringInnerVehicleSeconds = m_inner;
+            s.spawned                 = demand.totalSpawned();
+            s.arrived                 = demand.totalArrived();
+            s.conflicts               = vehicles.junctionWaitingCount();
+            s.blocked                 = vehicles.junctionBlockedExitCount();
+            s.stopHeld                = vehicles.junctionStopWaitingCount();
+            s.signalHeld              = vehicles.junctionSignalWaitingCount();
+            s.precedence              = vehicles.junctionPrecedenceWaitingCount();
+            m_latest                  = s;
             if (m_history.size() >= 36000)
                 m_history.erase(m_history.begin(), m_history.begin() + 1000);
             m_history.push_back(s);
@@ -70,15 +85,16 @@ namespace ts
         bool exportCsv(const char* path) const
         {
             std::ofstream out(path);
-            out << "seconds,active,stopped,inside_stopped,mean_kmh,spawned,arrived,cancelled,lane_changes,conflicts,blocked,stop_held,signal_held,precedence,stopped_vehicle_seconds,requested,pending,journey_active,journey_arrived,journey_cancelled,rejected,mean_queue_s,mean_travel_s\n";
+            out << "seconds,active,stopped,inside_stopped,mean_kmh,spawned,arrived,cancelled,lane_changes,conflicts,blocked,stop_held,signal_held,precedence,stopped_vehicle_seconds,requested,pending,journey_active,journey_arrived,journey_cancelled,rejected,mean_queue_s,mean_travel_s,ring_outer_vehicle_seconds,ring_inner_vehicle_seconds\n";
             for (const auto& s: m_history)
-                out << s.seconds << ',' << s.active << ',' << s.stopped << ',' << s.insideStopped << ',' << s.meanKmh << ',' << s.spawned << ',' << s.arrived << ',' << s.cancelled << ',' << s.laneChanges << ',' << s.conflicts << ',' << s.blocked << ',' << s.stopHeld << ',' << s.signalHeld << ',' << s.precedence << ',' << s.delayVehicleSeconds << ',' << s.journeys.requested << ',' << s.journeys.pending << ',' << s.journeys.active << ',' << s.journeys.arrived << ',' << s.journeys.cancelled << ',' << s.journeys.rejected << ',' << s.journeys.meanQueue() << ',' << s.journeys.meanTravel() << '\n';
+                out << s.seconds << ',' << s.active << ',' << s.stopped << ',' << s.insideStopped << ',' << s.meanKmh << ',' << s.spawned << ',' << s.arrived << ',' << s.cancelled << ',' << s.laneChanges << ',' << s.conflicts << ',' << s.blocked << ',' << s.stopHeld << ',' << s.signalHeld << ',' << s.precedence << ',' << s.delayVehicleSeconds << ',' << s.journeys.requested << ',' << s.journeys.pending << ',' << s.journeys.active << ',' << s.journeys.arrived << ',' << s.journeys.cancelled << ',' << s.journeys.rejected << ',' << s.journeys.meanQueue() << ',' << s.journeys.meanTravel() << ',' << s.ringOuterVehicleSeconds << ',' << s.ringInnerVehicleSeconds << '\n';
             out.close();
             return bool(out);
         }
 
     private:
         double m_time = 0, m_next = 1, m_delay = 0;
+        double m_outer = 0, m_inner = 0;
         TrafficSample m_latest{};
         std::vector<TrafficSample> m_history;
     };

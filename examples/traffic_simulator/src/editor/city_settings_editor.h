@@ -10,6 +10,23 @@ namespace ts
     public:
         static void render(VehicleSystem& vehicles, TrafficDemandSystem& demand)
         {
+            ImGui::SeparatorText("Driving policies");
+            auto policy = vehicles.drivingPolicy();
+            int mode = static_cast<int>(policy.roundabout), compliance = static_cast<int>(policy.compliance), prepare = static_cast<int>(policy.prepareExits);
+            bool policyChanged = ImGui::Combo("Roundabout lanes", &mode, "Legacy\0Outside only\0Exit-aware\0");
+            policyChanged |= ImGui::SliderInt("Compliance (%)", &compliance, 0, 100);
+            policyChanged |= ImGui::SliderInt("Prepare outside (exits)", &prepare, 1, 4);
+            policyChanged |= ImGui::Checkbox("Trucks use outside lane", &policy.trucksOutside);
+            policyChanged |= ImGui::Checkbox("Prefer right lane on straight roads", &policy.keepRight);
+            if (policyChanged)
+            {
+                policy.roundabout   = static_cast<RoundaboutLanePolicy>(mode);
+                policy.compliance   = static_cast<unsigned>(compliance);
+                policy.prepareExits = static_cast<unsigned>(prepare);
+                vehicles.setDrivingPolicy(policy);
+            }
+            ImGui::Text("Registered roundabouts: %zu", vehicles.roundabouts().size());
+            ImGui::TextWrapped("Policies affect new admissions and safe future lane changes. Restart traffic for a controlled comparison. Legal connections and collision protection always take precedence.");
             ImGui::SeparatorText("Traffic calibration");
             auto c       = vehicles.calibration();
             bool changed = false;
@@ -51,8 +68,20 @@ namespace ts
         {
             ImGui::SeparatorText("Roundabout and pedestrian control");
             if (ImGui::Button("Configure one-way roundabout"))
-                status = vehicles.configureRoundabout(node, network) ? "Circulating priority and entry yields assigned" : "No unique valid single-lane ring, or existing STOP/signals prevent automatic configuration";
+                status = vehicles.configureRoundabout(node, network) ? "Circulating priority and entry yields assigned" : "No unique valid one-way ring, or existing STOP/signals prevent automatic configuration";
             ImGui::TextWrapped("Use only for an actual roundabout. Existing STOP signs and signals are never overwritten by ring detection.");
+            bool registered = false;
+            for (const auto& [anchor, ring]: vehicles.roundabouts())
+                if (ring.containsNode(node))
+                {
+                    (void) anchor;
+                    registered = true;
+                    ImGui::Text("Registered ring: %zu sectors", ring.sectors.size());
+                    break;
+                }
+            if (registered && ImGui::Button("Remove ring policy registration"))
+                vehicles.unregisterRoundabout(node);
+            ImGui::TextWrapped("Removing registration preserves manually assigned junction signs and priorities.");
             const auto* crossing = vehicles.pedestrianCrossing(node);
             bool enabled         = crossing != nullptr;
             ImGui::BeginDisabled(crossing && crossing->walking > 0);

@@ -342,6 +342,7 @@ namespace ts
             const auto& s = statistics.latest();
             ImGui::Text("Active: %zu | Stopped: %zu | Inside: %zu", s.active, s.stopped, s.insideStopped);
             ImGui::Text("Mean speed: %.1f km/h", s.meanKmh);
+            ImGui::Text("Ring lane vehicle-seconds: outside %.1f / inner %.1f", s.ringOuterVehicleSeconds, s.ringInnerVehicleSeconds);
             ImGui::Text("Spawned: %llu | Arrived: %llu | Cancelled: %llu", static_cast<unsigned long long>(s.spawned), static_cast<unsigned long long>(s.arrived), static_cast<unsigned long long>(s.cancelled));
             ImGui::Text("Conflict: %zu | Exit blocked: %zu", s.conflicts, s.blocked);
             ImGui::Text("STOP: %zu | Signal: %zu | Precedence: %zu", s.stopHeld, s.signalHeld, s.precedence);
@@ -375,6 +376,7 @@ namespace ts
             {
                 const auto& v = *selected;
                 ImGui::Text("Vehicle %llu", static_cast<unsigned long long>(v.id));
+                ImGui::Text("Policy percentile: %u", v.policyRoll);
                 ImGui::Text("Type: %d | Driver: %d", static_cast<int>(v.type), static_cast<int>(v.style));
                 ImGui::Text("Speed %.2f / %.2f km/h", v.speed * 3.6f, v.desiredSpeed * 3.6f);
                 ImGui::Text("Acceleration %.2f m/s^2", v.acceleration);

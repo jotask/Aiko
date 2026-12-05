@@ -64,7 +64,7 @@ namespace ts
                 return false;
             }
             out << std::setprecision(std::numeric_limits<double>::max_digits10);
-            out << "AIKO_TRAFFIC_SCENARIO 4\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
+            out << "AIKO_TRAFFIC_SCENARIO 5\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
             out << "NODES " << roads.nodes().size() << '\n';
             for (const auto& n: roads.nodes())
                 out << n.id << ' ' << n.position.x << ' ' << n.position.y << '\n';
@@ -159,6 +159,14 @@ namespace ts
             out << "SPAWNER_OFFSETS " << demand.spawners().size() << '\n';
             for (const auto& sp: demand.spawners())
                 out << std::min(double(sp.interval), std::max(0.0, sp.initialElapsed)) << '\n';
+            const auto& policy = vehicles.drivingPolicy();
+            out << "DRIVING_POLICY " << static_cast<int>(policy.roundabout) << ' ' << policy.compliance << ' ' << policy.prepareExits << ' ' << policy.trucksOutside << ' ' << policy.keepRight << '\n';
+            out << "ROUNDABOUTS " << vehicles.roundabouts().size() << '\n';
+            for (const auto& [anchor, ring]: vehicles.roundabouts())
+            {
+                (void) ring;
+                out << anchor << '\n';
+            }
             out << "END\n";
             out.close();
             if (!out)
@@ -191,7 +199,7 @@ namespace ts
             int version        = 0;
             std::size_t n      = 0;
             const auto section = [&](const char* name, std::size_t maximum) { return bool(in >> tag >> n) && tag == name && n <= maximum; };
-            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2 && version != 3 && version != 4))
+            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || (version != 1 && version != 2 && version != 3 && version != 4 && version != 5))
                 return fail("Unsupported or unreadable scenario");
             float radius = 0;
             bool mobil = false, predict = false, row = false, gap = false;
@@ -444,6 +452,25 @@ namespace ts
                     if (!(in >> offset) || !std::isfinite(offset) || offset < 0 || offset > sp.interval)
                         return fail("Invalid spawner offset");
                     sp.initialElapsed = sp.elapsed = offset;
+                }
+            }
+            if (version >= 5)
+            {
+                DrivingPolicy policy{};
+                int mode = 0;
+                if (!(in >> tag >> mode >> policy.compliance >> policy.prepareExits >> policy.trucksOutside >> policy.keepRight) || tag != "DRIVING_POLICY" || mode < 0 || mode > 2)
+                    return fail("Invalid driving policy");
+                policy.roundabout = static_cast<RoundaboutLanePolicy>(mode);
+                if (!w.vehicles.setDrivingPolicy(policy))
+                    return fail("Invalid driving policy values");
+                if (!section("ROUNDABOUTS", 2000))
+                    return fail("Invalid roundabouts section");
+                std::set<NodeId> registered;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    NodeId anchor;
+                    if (!(in >> anchor) || !nodes.contains(anchor) || !registered.insert(anchor).second || !w.vehicles.registerRoundabout(nodes.at(anchor), w.lanes))
+                        return fail("Invalid registered roundabout");
                 }
             }
             if (!(in >> tag) || tag != "END" || (in >> tag))

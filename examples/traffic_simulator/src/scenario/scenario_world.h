@@ -29,9 +29,10 @@ namespace ts
         Merge,
         Roundabout,
         City,
-        CityServices
+        CityServices,
+        MultilaneRoundabout
     };
-    inline constexpr const char* ScenarioNames[] = {"Empty sandbox", "IDM following", "MOBIL overtaking", "Uncontrolled intersection", "Priority and yield", "All-way STOP", "Traffic lights", "Merge laboratory", "Roundabout laboratory", "City stress test", "City services laboratory"};
+    inline constexpr const char* ScenarioNames[] = {"Empty sandbox", "IDM following", "MOBIL overtaking", "Uncontrolled intersection", "Priority and yield", "All-way STOP", "Traffic lights", "Merge laboratory", "Roundabout laboratory", "City stress test", "City services laboratory", "Multilane roundabout laboratory"};
 
     // A staged world: failed preset generation or loading cannot destroy the live world.
     using ScenarioWorld = SimulationWorld;
@@ -121,25 +122,63 @@ namespace ts
             road(b, c, exitProfile);
             terminals = {a, c};
         }
-        else if (preset == ScenarioPreset::Roundabout)
+        else if (preset == ScenarioPreset::Roundabout || preset == ScenarioPreset::MultilaneRoundabout)
         {
-            RoadProfile ring       = profile;
+            const bool multi = preset == ScenarioPreset::MultilaneRoundabout;
+            RoadProfile ring = profile;
+            if (multi)
+                ring.forwardLaneCount = 2;
+            const float radius    = multi ? 82.0f : 28.0f;
+            const float armRadius = multi ? 190.0f : 110.0f;
+            std::array<SegmentId, 8> ringIds{};
             ring.backwardLaneCount = 0;
             ring.speedLimitKmh     = 25.0f;
             std::array<NodeId, 8> ids{};
             for (std::size_t i = 0; i < ids.size(); ++i)
             {
                 const float a = static_cast<float>(i) * 3.14159265358979323846f / 4.0f;
-                ids[i]        = node(28 * std::cos(a), 28 * std::sin(a));
+                ids[i]        = node(radius * std::cos(a), radius * std::sin(a));
             }
             for (std::size_t i = 0; i < ids.size(); ++i)
-                road(ids[i], ids[(i + 1) % ids.size()], ring);
+            {
+                if (!multi)
+                {
+                    road(ids[i], ids[(i + 1) % ids.size()], ring);
+                    continue;
+                }
+                const float a = static_cast<float>(i) * 3.14159265358979323846f / 4.0f;
+                const float b = a + 3.14159265358979323846f / 4.0f;
+                const float h = 4.0f / 3.0f * radius * std::tan(3.14159265358979323846f / 16.0f);
+                RoadCurve curve{};
+                curve.type               = RoadCurveType::CubicBezier;
+                curve.startControlOffset = {-h * std::sin(a), h * std::cos(a)};
+                curve.endControlOffset   = {h * std::sin(b), -h * std::cos(b)};
+                ringIds[i]               = w.roads.addSegment(ids[i], ids[(i + 1) % ids.size()], ring, curve);
+                valid &= ringIds[i] != InvalidSegmentId;
+            }
             for (std::size_t i = 0; i < ids.size(); i += 2)
             {
                 const float a = static_cast<float>(i) * 3.14159265358979323846f / 4.0f;
-                const auto t  = node(110 * std::cos(a), 110 * std::sin(a));
+                const auto t  = node(armRadius * std::cos(a), armRadius * std::sin(a));
                 terminals.push_back(t);
                 road(t, ids[i], profile);
+            }
+            if (multi && valid)
+            {
+                w.rebuild();
+                for (std::size_t i = 1; i < ids.size(); i += 2)
+                    for (unsigned lane = 0; lane < 2; ++lane)
+                        w.traffic.addConnection(ids[i], {{ringIds[i - 1], LaneDirection::Forward, lane}, {ringIds[i], LaneDirection::Forward, 1 - lane}});
+                w.rebuild();
+                // The exact same geometry will be used in both experiment variants.
+                if (!w.vehicles.configureRoundabout(ids[0], w.lanes))
+                {
+                    error = "Multilane ring topology could not be registered";
+                    return false;
+                }
+                DrivingPolicy p{};
+                p.roundabout = RoundaboutLanePolicy::ExitAware;
+                w.vehicles.setDrivingPolicy(p);
             }
         }
         else if (preset == ScenarioPreset::Merge)
@@ -220,7 +259,7 @@ namespace ts
                 }
                 sp.destination = exitIds.at(terminals.back());
             }
-            else if (preset != ScenarioPreset::Roundabout)
+            else if (preset != ScenarioPreset::Roundabout && preset != ScenarioPreset::MultilaneRoundabout)
             {
                 const auto it       = std::find(terminals.begin(), terminals.end(), lane.startNodeId);
                 const auto opposite = terminals[static_cast<std::size_t>(it - terminals.begin()) ^ 1u];
@@ -252,7 +291,7 @@ namespace ts
                 w.vehicles.setApproachSign(center, lane->id, JunctionSign::Stop);
             if (preset == ScenarioPreset::Signals && link.nodeId == center)
                 w.vehicles.setSignalGroup(center, lane->id, std::abs(t.x) >= std::abs(t.y) ? 0 : 1);
-            if (preset == ScenarioPreset::Roundabout)
+            if (preset == ScenarioPreset::Roundabout || preset == ScenarioPreset::MultilaneRoundabout)
             {
                 const bool entering = terminal(lane->startNodeId);
                 w.vehicles.setApproachPriority(link.nodeId, lane->id, entering ? ApproachPriority::Yield : ApproachPriority::Priority);
@@ -260,6 +299,10 @@ namespace ts
                     w.vehicles.setApproachSign(link.nodeId, lane->id, JunctionSign::Yield);
             }
         }
+        if (preset == ScenarioPreset::Roundabout)
+            for (const auto& link: w.lanes.connections())
+                if (w.vehicles.registerRoundabout(link.nodeId, w.lanes))
+                    break;
         // Ensure every explicitly assigned destination is actually reachable.
         LaneGraph graph;
         graph.rebuild(w.lanes);

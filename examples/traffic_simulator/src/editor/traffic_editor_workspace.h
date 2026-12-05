@@ -2,6 +2,7 @@
 
 #include "diagnostics/traffic_statistics.h"
 #include "editor/lane_connection_editor.h"
+#include "editor/policy_experiment_editor.h"
 #include "editor/road_editor.h"
 #include "editor/sandbox_editor.h"
 #include "editor/traffic_endpoint_editor.h"
@@ -37,6 +38,7 @@ namespace ts
 
         void render(RoadEditor& roads, LaneConnectionEditor& connections, TrafficEndpointEditor& endpoints, SandboxEditor& sandbox, RouteInspector& route, RoadNetwork& network, TrafficManager& traffic, const LaneNetwork& lanes, TrafficDemandSystem& demand, VehicleSystem& vehicles, const TrafficStatistics& statistics, SimulationClock& clock, bool& paused, float& speed)
         {
+            m_experiment.tick();
             // Local style only. Do not modify the global Aiko ImGui style.
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
@@ -264,6 +266,11 @@ namespace ts
                             sandbox.renderAuditPanel(statistics, demand);
                             ImGui::EndTabItem();
                         }
+                        if (ImGui::BeginTabItem("Experiments"))
+                        {
+                            m_experiment.render(network, traffic, lanes, demand, vehicles, roads.settings().laneConnectionSettings);
+                            ImGui::EndTabItem();
+                        }
                         if (ImGui::BeginTabItem("Scenario", nullptr, tabFlags(Tab::Scenario)))
                         {
                             sandbox.renderScenarioPanel();
@@ -388,5 +395,6 @@ namespace ts
         bool m_showVehicles = true, m_showRoute = true, m_showWorldOverlays = true;
         float m_inspectorWidth = 390.0f;
         Tab m_requestedTab     = Tab::Context;
+        PolicyExperimentEditor m_experiment;
     };
 }
