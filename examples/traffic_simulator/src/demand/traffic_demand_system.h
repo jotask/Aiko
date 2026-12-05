@@ -53,8 +53,29 @@ namespace ts
                                         return nullptr;
                                     });
         }
+        void restartScenarioTraffic()
+        {
+            m_totalSpawned = m_totalArrived = 0;
+            m_random.seed(42);
+            for (auto& s: m_spawners)
+            {
+                s.spawned = 0;
+                s.elapsed = 0;
+            }
+            for (auto& r: m_receivers)
+                r.received = 0;
+        }
+        std::uint64_t totalSpawned() const
+        {
+            return m_totalSpawned;
+        }
+        std::uint64_t totalArrived() const
+        {
+            return m_totalArrived;
+        }
         void received(TrafficEndpointId id)
         {
+            ++m_totalArrived;
             for (auto& r: m_receivers)
                 if (r.endpoint.id == id)
                 {
@@ -96,13 +117,17 @@ namespace ts
                     if (!trip)
                         continue;
                     if (vehicles.spawn(std::move(*trip), s.endpoint.id, r.id, s.speedKmh / 3.6f, network, s.vehicleType, s.driverStyle))
+                    {
                         ++s.spawned;
+                        ++m_totalSpawned;
+                    }
                     break;
                 }
             }
         }
 
     private:
+        std::uint64_t m_totalSpawned = 0, m_totalArrived = 0;
         TrafficEndpointId m_nextId = 1;
         std::vector<VehicleSpawner> m_spawners;
         std::vector<VehicleReceiver> m_receivers;

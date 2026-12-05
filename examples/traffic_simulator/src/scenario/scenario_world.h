@@ -1,0 +1,259 @@
+#pragma once
+
+#include "demand/demo_traffic_demand.h"
+#include "lane/lane_network_builder.h"
+#include "road/demo_road_network.h"
+#include "road/road_layout_builder.h"
+#include "traffic/traffic_manager.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace ts
+{
+    enum class ScenarioPreset
+    {
+        Empty,
+        IDM,
+        MOBIL,
+        Uncontrolled,
+        Priority,
+        Stop,
+        Signals,
+        Merge,
+        Roundabout,
+        City
+    };
+    inline constexpr const char* ScenarioNames[] = {"Empty sandbox", "IDM following", "MOBIL overtaking", "Uncontrolled intersection", "Priority and yield", "All-way STOP", "Traffic lights", "Merge laboratory", "Roundabout laboratory", "City stress test"};
+
+    // A staged world: failed preset generation or loading cannot destroy the live world.
+    struct ScenarioWorld
+    {
+        RoadNetwork roads;
+        TrafficManager traffic;
+        TrafficDemandSystem demand;
+        VehicleSystem vehicles;
+        LaneNetwork lanes;
+        LaneConnectionSettings connectionSettings{};
+
+        void rebuild()
+        {
+            auto layout = RoadLayoutBuilder::build(roads, roads.junctionCornerRadius());
+            auto next   = LaneNetworkBuilder::build(layout, connectionSettings, traffic);
+            demand.networkChanged(lanes, next, vehicles, roads.pendingSplits());
+            lanes = std::move(next);
+            roads.clearPendingSplits();
+        }
+    };
+
+    inline bool buildScenario(ScenarioPreset preset, ScenarioWorld& w, std::string& error)
+    {
+        w.vehicles.setRightOfWayEnabled(true);
+        w.vehicles.setPredictiveApproachEnabled(true);
+        w.vehicles.setGapAcceptanceEnabled(true);
+        w.vehicles.setMobilEnabled(preset == ScenarioPreset::MOBIL || preset == ScenarioPreset::City);
+        if (preset == ScenarioPreset::Empty)
+        {
+            w.rebuild();
+            return true;
+        }
+        if (preset == ScenarioPreset::City)
+        {
+            buildDemoRoadNetwork(w.roads);
+            w.rebuild();
+            buildDemoTrafficDemand(w.roads, w.lanes, w.demand);
+            if (w.demand.spawners().empty() || w.demand.receivers().empty())
+            {
+                error = "City preset has no valid endpoints";
+                return false;
+            }
+            return true;
+        }
+        RoadProfile profile{};
+        bool valid      = true;
+        const auto node = [&](float x, float y)
+        {
+            const auto id = w.roads.addNode({x, y});
+            valid &= id != InvalidNodeId;
+            return id;
+        };
+        const auto road = [&](NodeId a, NodeId b, RoadProfile p) { valid &= w.roads.addSegment(a, b, p) != InvalidSegmentId; };
+        std::vector<NodeId> terminals;
+        NodeId center = InvalidNodeId;
+        if (preset == ScenarioPreset::IDM || preset == ScenarioPreset::MOBIL)
+        {
+            profile.forwardLaneCount  = preset == ScenarioPreset::MOBIL ? 2 : 1;
+            profile.backwardLaneCount = 0;
+            profile.speedLimitKmh     = 70.0f;
+            const auto a = node(-110, 0), b = node(0, 0), c = node(110, 0);
+            road(a, b, profile);
+            auto exitProfile             = profile;
+            exitProfile.forwardLaneCount = 1;
+            road(b, c, exitProfile);
+            terminals = {a, c};
+        }
+        else if (preset == ScenarioPreset::Roundabout)
+        {
+            RoadProfile ring       = profile;
+            ring.backwardLaneCount = 0;
+            ring.speedLimitKmh     = 25.0f;
+            std::array<NodeId, 8> ids{};
+            for (std::size_t i = 0; i < ids.size(); ++i)
+            {
+                const float a = static_cast<float>(i) * 3.14159265358979323846f / 4.0f;
+                ids[i]        = node(28 * std::cos(a), 28 * std::sin(a));
+            }
+            for (std::size_t i = 0; i < ids.size(); ++i)
+                road(ids[i], ids[(i + 1) % ids.size()], ring);
+            for (std::size_t i = 0; i < ids.size(); i += 2)
+            {
+                const float a = static_cast<float>(i) * 3.14159265358979323846f / 4.0f;
+                const auto t  = node(110 * std::cos(a), 110 * std::sin(a));
+                terminals.push_back(t);
+                road(t, ids[i], profile);
+            }
+        }
+        else if (preset == ScenarioPreset::Merge)
+        {
+            center                    = node(0, 0);
+            profile.backwardLaneCount = 0;
+            const auto a = node(-110, 0), b = node(-85, -85), c = node(110, 0);
+            road(a, center, profile);
+            road(b, center, profile);
+            road(center, c, profile);
+            terminals = {a, b, c};
+        }
+        else
+        {
+            center          = node(0, 0);
+            const auto west = node(-110, 0), east = node(110, 0), south = node(0, -110), north = node(0, 110);
+            road(west, center, profile);
+            road(center, east, profile);
+            road(south, center, profile);
+            road(center, north, profile);
+            terminals = {west, east, south, north};
+        }
+        if (!valid)
+        {
+            error = "Preset road geometry rejected by RoadNetwork";
+            return false;
+        }
+        w.rebuild();
+        if (w.lanes.connections().empty())
+        {
+            error = "Preset has no lane connections";
+            return false;
+        }
+        const auto terminal = [&](NodeId id) { return std::find(terminals.begin(), terminals.end(), id) != terminals.end(); };
+        std::map<NodeId, TrafficEndpointId> exitIds;
+        for (const auto& lane: w.lanes.lanes())
+        {
+            if (lane.id.index != 0 || !terminal(lane.endNodeId) || lane.length < 20.0f)
+                continue;
+            w.demand.addReceiver(lane.id, 1.0f - 6.0f / lane.length);
+            exitIds[lane.endNodeId] = w.demand.receivers().back().endpoint.id;
+        }
+        for (const auto& lane: w.lanes.lanes())
+        {
+            if (lane.id.index != 0 || !terminal(lane.startNodeId) || lane.length < 20.0f)
+                continue;
+            w.demand.addSpawner(lane.id, 6.0f / lane.length);
+            auto& sp    = w.demand.spawners().back();
+            sp.interval = 8.0f;
+            sp.speedKmh = 45.0f;
+            sp.elapsed  = sp.interval - 0.7f * static_cast<float>(w.demand.spawners().size());
+            if (preset == ScenarioPreset::IDM || preset == ScenarioPreset::MOBIL)
+            {
+                if (!exitIds.contains(terminals.back()))
+                {
+                    error = "Missing laboratory exit";
+                    return false;
+                }
+                const auto destination = exitIds.at(terminals.back());
+                sp.destination         = destination;
+                sp.interval            = 12.0f;
+                sp.speedKmh            = 20.0f;
+                sp.elapsed             = 12.0f;
+                sp.vehicleType         = VehicleType::Van;
+                w.demand.addSpawner(lane.id, 6.0f / lane.length);
+                auto& fast       = w.demand.spawners().back();
+                fast.destination = destination;
+                fast.interval    = 12.0f;
+                fast.speedKmh    = 65.0f;
+                fast.elapsed     = 8.0f;
+            }
+            else if (preset == ScenarioPreset::Merge)
+            {
+                if (!exitIds.contains(terminals.back()))
+                {
+                    error = "Missing merge exit";
+                    return false;
+                }
+                sp.destination = exitIds.at(terminals.back());
+            }
+            else if (preset != ScenarioPreset::Roundabout)
+            {
+                const auto it       = std::find(terminals.begin(), terminals.end(), lane.startNodeId);
+                const auto opposite = terminals[static_cast<std::size_t>(it - terminals.begin()) ^ 1u];
+                if (exitIds.contains(opposite))
+                    sp.destination = exitIds.at(opposite);
+            }
+        }
+        if (w.demand.spawners().empty() || w.demand.receivers().empty())
+        {
+            error = "Preset endpoints unavailable";
+            return false;
+        }
+        if (preset == ScenarioPreset::Signals)
+            w.vehicles.setSignalEnabled(center, true);
+        for (const auto& link: w.lanes.connections())
+        {
+            const auto* lane = w.lanes.getLane(link.id.from);
+            if (!lane || lane->samples.empty())
+                continue;
+            const auto& t = lane->samples.back().tangent;
+            if (preset == ScenarioPreset::Priority && link.nodeId == center)
+            {
+                const bool main = std::abs(t.x) >= std::abs(t.y);
+                w.vehicles.setApproachPriority(center, lane->id, main ? ApproachPriority::Priority : ApproachPriority::Yield);
+                if (!main)
+                    w.vehicles.setApproachSign(center, lane->id, JunctionSign::Yield);
+            }
+            if (preset == ScenarioPreset::Stop && link.nodeId == center)
+                w.vehicles.setApproachSign(center, lane->id, JunctionSign::Stop);
+            if (preset == ScenarioPreset::Signals && link.nodeId == center)
+                w.vehicles.setSignalGroup(center, lane->id, std::abs(t.x) >= std::abs(t.y) ? 0 : 1);
+            if (preset == ScenarioPreset::Roundabout)
+            {
+                const bool entering = terminal(lane->startNodeId);
+                w.vehicles.setApproachPriority(link.nodeId, lane->id, entering ? ApproachPriority::Yield : ApproachPriority::Priority);
+                if (entering)
+                    w.vehicles.setApproachSign(link.nodeId, lane->id, JunctionSign::Yield);
+            }
+        }
+        // Ensure every explicitly assigned destination is actually reachable.
+        LaneGraph graph;
+        graph.rebuild(w.lanes);
+        for (const auto& sp: w.demand.spawners())
+        {
+            bool reachable = false;
+            for (const auto& rec: w.demand.receivers())
+                if ((sp.destination == 0 || sp.destination == rec.endpoint.id) && findTrafficRoute(graph, w.lanes, sp.endpoint, rec.endpoint))
+                {
+                    reachable = true;
+                    break;
+                }
+            if (!reachable)
+            {
+                error = "Preset has an unreachable spawner; inspect connection geometry";
+                return false;
+            }
+        }
+        return true;
+    }
+}

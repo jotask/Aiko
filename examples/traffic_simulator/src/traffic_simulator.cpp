@@ -13,6 +13,7 @@
 #include <components/mesh_component.h>
 
 #include <imgui.h>
+#include <utility>
 
 namespace ts
 {
@@ -26,13 +27,67 @@ namespace ts
         m_camera->getCamera().position = {0.0f, 0.0f, 120.0f};
         m_camera->getCamera().target   = {0.0f, 0.0f, 0.0f};
 
-        buildDemoRoadNetwork(m_network);
+        m_sandbox.pending=SandboxAction::Preset;
+        processSandboxAction();
+    }
+
+    void TrafficSimulator::processSandboxAction()
+    {
+        const auto action=std::exchange(m_sandbox.pending,SandboxAction::None);
+        if (action==SandboxAction::None) return;
+        if (action==SandboxAction::RestartTraffic)
+        {
+            m_vehicles.restartScenarioTraffic();
+            m_demand.restartScenarioTraffic();
+            m_statistics=TrafficStatistics{};
+            m_simulationClock=SimulationClock{};
+            m_simulationPaused=true;
+            m_lastSimulationUpdate={};
+            m_sandbox.clearSelection();
+            m_sandbox.status="Traffic restarted; current network and controls retained";
+            return;
+        }
+        std::string error;
+        if (action==SandboxAction::Save)
+        {
+            const bool ok=ScenarioPersistence::save(m_sandbox.path(),m_network,m_trafficManager,m_laneNetwork,m_demand,m_vehicles,m_editor.settings().laneConnectionSettings,error);
+            m_sandbox.status=ok?"Scenario definition saved":error;
+            return;
+        }
+        ScenarioWorld next;
+        const auto preset=action==SandboxAction::Preset?static_cast<ScenarioPreset>(m_sandbox.selectedPreset):m_activePreset;
+        const std::string file=action==SandboxAction::Load?m_sandbox.path():action==SandboxAction::Reset?m_loadedScenario:std::string{};
+        if (action==SandboxAction::Load && file.empty()) { m_sandbox.status="Enter a scenario path"; return; }
+        const bool ok=file.empty()?buildScenario(preset,next,error):ScenarioPersistence::load(file,next,error);
+        if (!ok) { m_sandbox.status=error; return; }
+        m_activePreset=preset; m_loadedScenario=file;
+        m_network=std::move(next.roads);
+        m_trafficManager=std::move(next.traffic);
+        m_laneNetwork=std::move(next.lanes);
+        m_vehicles=std::move(next.vehicles);
+        m_demand=std::move(next.demand);
+        m_editor=RoadEditor{};
+        m_camera->getCamera().position={0.0f,0.0f,160.0f};
+        m_camera->getCamera().target={0.0f,0.0f,0.0f};
+        m_editor.setScenarioSettings(next.connectionSettings,m_network.junctionCornerRadius());
+        m_laneConnectionEditor.clearSelection();
+        m_routeInspector=RouteInspector{};
+        m_endpointEditor=TrafficEndpointEditor{};
+        m_sandbox.clearSelection();
+        m_statistics=TrafficStatistics{};
+        m_simulationClock=SimulationClock{};
+        m_simulationPaused=true;
+        m_simulationSpeed=1.0f;
+        m_lastSimulationUpdate={};
+        // Force new cache generations; never reset generation counters.
+        m_networksInitialized=false;
         rebuildNetworksIfNeeded();
-        buildDemoTrafficDemand(m_network, m_laneNetwork, m_demand);
+        m_sandbox.status=file.empty()?std::string("Loaded: ")+ScenarioNames[static_cast<int>(preset)]:"Loaded saved scenario definition";
     }
 
     void TrafficSimulator::update()
     {
+        processSandboxAction();
         rebuildNetworksIfNeeded();
         const auto viewportSize = renderer().getRenderSize();
 
@@ -55,6 +110,7 @@ namespace ts
 
         rebuildNetworksIfNeeded();
         m_endpointEditor.update(input(), camera, viewportSize, settings.mode, m_laneNetwork, m_demand);
+        m_sandbox.update(input(),camera,viewportSize,settings.mode,m_laneNetwork,m_vehicles);
         const auto now = std::chrono::steady_clock::now();
         const double elapsed = m_lastSimulationUpdate == std::chrono::steady_clock::time_point{} ? 0.0 :
             std::chrono::duration<double>(now - m_lastSimulationUpdate).count();
@@ -63,6 +119,7 @@ namespace ts
         {
             m_vehicles.update(dt, m_laneNetwork, [&](TrafficEndpointId id) { m_demand.received(id); });
             m_demand.update(dt, m_laneNetwork, m_vehicles);
+            m_statistics.tick(dt,m_vehicles,m_demand);
         });
     }
 
@@ -175,11 +232,13 @@ namespace ts
             m_endpointMesh.render(renderer(), [&]()
             {
                 m_endpointEditor.render(renderer(), m_laneNetwork, m_demand, settings.mode, m_vehicles);
+                m_sandbox.render(renderer(),m_laneNetwork,m_vehicles);
             });
             m_endpointEditor.renderImgui(m_demand, m_vehicles, m_laneNetwork, m_simulationPaused, m_simulationSpeed, m_simulationClock);
         }
 
         m_editor.renderImgui(m_network);
+        m_sandbox.imgui(m_editor,m_vehicles,m_laneNetwork,m_statistics);
 
         if (editingConnections)
         {

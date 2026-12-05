@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace ts
@@ -20,6 +21,14 @@ namespace ts
         }
 
         void clear();
+        // Scenario loader restores policy, not derived geometry.
+        void restoreScenarioPolicies(std::vector<JunctionConnections> policies)
+        {
+            m_junctions = std::move(policies);
+            for (auto& j: m_junctions)
+                j.connections.clear();
+            ++m_revision;
+        }
 
         const JunctionConnections* getJunction(NodeId nodeId) const;
 

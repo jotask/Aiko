@@ -9,8 +9,8 @@
 #include <types/color.h>
 
 #include <imgui.h>
-#include <string>
 #include <map>
+#include <string>
 #include <utility>
 
 namespace ts
@@ -99,40 +99,43 @@ namespace ts
             if (m_showTrafficControls)
             {
                 // The caller already batches this dynamic overlay in m_endpointMesh.
-                constexpr aiko::Color yellow{1.0f,0.8f,0.15f,1.0f};
-                constexpr aiko::Color orange{1.0f,0.45f,0.1f,1.0f};
-                constexpr float z=0.64f;
-                for (const auto& lane:network.lanes())
+                constexpr aiko::Color yellow{1.0f, 0.8f, 0.15f, 1.0f};
+                constexpr aiko::Color orange{1.0f, 0.45f, 0.1f, 1.0f};
+                constexpr float z = 0.64f;
+                for (const auto& lane: network.lanes())
                 {
-                    const auto sign=vehicles.approachSign(lane.endNodeId,lane.id);
-                    const bool light=vehicles.signalEnabled(lane.endNodeId);
-                    if (!light && sign==JunctionSign::None) continue;
-                    if (lane.samples.empty() || lane.length<=0.0f) continue;
-                    const auto sample=LaneSampler::sample(lane.samples,std::max(0.0f,lane.length-0.4f));
-                    if (!sample) continue;
-                    const auto p=sample->position;
-                    const auto t=sample->tangent;
-                    const aiko::vec2 n{-t.y,t.x};
-                    const float half=lane.width*0.42f;
-                    const auto a=p-n*half, b=p+n*half;
-                    auto color=sign==JunctionSign::Stop ? red : orange;
+                    const auto sign  = vehicles.approachSign(lane.endNodeId, lane.id);
+                    const bool light = vehicles.signalEnabled(lane.endNodeId);
+                    if (!light && sign == JunctionSign::None)
+                        continue;
+                    if (lane.samples.empty() || lane.length <= 0.0f)
+                        continue;
+                    const auto sample = LaneSampler::sample(lane.samples, std::max(0.0f, lane.length - 0.4f));
+                    if (!sample)
+                        continue;
+                    const auto p = sample->position;
+                    const auto t = sample->tangent;
+                    const aiko::vec2 n{-t.y, t.x};
+                    const float half = lane.width * 0.42f;
+                    const auto a = p - n * half, b = p + n * half;
+                    auto color = sign == JunctionSign::Stop ? red : orange;
                     if (light)
                     {
-                        const auto state=vehicles.signalState(lane.endNodeId,lane);
-                        color=state.aspect==JunctionSignal::Green?green:state.aspect==JunctionSignal::Yellow?yellow:red;
+                        const auto state = vehicles.signalState(lane.endNodeId, lane);
+                        color            = state.aspect == JunctionSignal::Green ? green : state.aspect == JunctionSignal::Yellow ? yellow : red;
                     }
-                    ctx.drawLine({a.x,a.y,z},{b.x,b.y,z},color);
-                    const auto marker=p-n*(half+0.6f)-t*0.7f;
-                    if (light || sign==JunctionSign::Stop)
-                        ctx.drawCircle({marker.x,marker.y,z},{0.5f},light?12:8,color);
+                    ctx.drawLine({a.x, a.y, z}, {b.x, b.y, z}, color);
+                    const auto marker = p - n * (half + 0.6f) - t * 0.7f;
+                    if (light || sign == JunctionSign::Stop)
+                        ctx.drawCircle({marker.x, marker.y, z}, {0.5f}, light ? 12 : 8, color);
                     else
                     {
-                        const auto l=marker-n*0.45f-t*0.35f;
-                        const auto r=marker+n*0.45f-t*0.35f;
-                        const auto tip=marker+t*0.5f;
-                        ctx.drawLine({l.x,l.y,z},{r.x,r.y,z},color);
-                        ctx.drawLine({r.x,r.y,z},{tip.x,tip.y,z},color);
-                        ctx.drawLine({tip.x,tip.y,z},{l.x,l.y,z},color);
+                        const auto l   = marker - n * 0.45f - t * 0.35f;
+                        const auto r   = marker + n * 0.45f - t * 0.35f;
+                        const auto tip = marker + t * 0.5f;
+                        ctx.drawLine({l.x, l.y, z}, {r.x, r.y, z}, color);
+                        ctx.drawLine({r.x, r.y, z}, {tip.x, tip.y, z}, color);
+                        ctx.drawLine({tip.x, tip.y, z}, {l.x, l.y, z}, color);
                     }
                 }
             }
@@ -170,80 +173,91 @@ namespace ts
             ImGui::Text("Cancelled trips: %llu", static_cast<unsigned long long>(vehicles.cancelled()));
             ImGui::Text("Junction conflicts: %zu / %zu movement pairs", vehicles.junctionConflictPairs(), vehicles.junctionMovementPairs());
             ImGui::Text("Junction grants: %zu | Peak at one junction: %zu", vehicles.junctionGrantCount(), vehicles.maxConcurrentJunctionGrants());
-            bool rightOfWay=vehicles.rightOfWayEnabled();
-            if (ImGui::Checkbox("Enable right-of-way",&rightOfWay)) vehicles.setRightOfWayEnabled(rightOfWay);
-            ImGui::Text("Waiting behind precedence queue: %zu",vehicles.junctionPrecedenceWaitingCount());
+            bool rightOfWay = vehicles.rightOfWayEnabled();
+            if (ImGui::Checkbox("Enable right-of-way", &rightOfWay))
+                vehicles.setRightOfWayEnabled(rightOfWay);
+            ImGui::Text("Waiting behind precedence queue: %zu", vehicles.junctionPrecedenceWaitingCount());
             if (ImGui::CollapsingHeader("Junction approach priorities"))
             {
                 ImGui::TextWrapped("Set priority for each incoming road at a junction. Equal priority uses right-hand and opposing-turn rules. Existing grants are retained.");
-                if (ImGui::Button("Reset all approach priorities")) vehicles.resetApproachPriorities();
-                std::map<NodeId,std::map<std::pair<SegmentId,LaneDirection>,LaneId>> approaches;
-                for (const auto& link : network.connections())
-                    approaches[link.nodeId].try_emplace(std::pair{link.id.from.segmentId,link.id.from.direction},link.id.from);
-                for (const auto& [node,roads] : approaches)
+                if (ImGui::Button("Reset all approach priorities"))
+                    vehicles.resetApproachPriorities();
+                std::map<NodeId, std::map<std::pair<SegmentId, LaneDirection>, LaneId>> approaches;
+                for (const auto& link: network.connections())
+                    approaches[link.nodeId].try_emplace(std::pair{link.id.from.segmentId, link.id.from.direction}, link.id.from);
+                for (const auto& [node, roads]: approaches)
                 {
-                    if (roads.size()<2) continue;
-                    const auto nodeLabel="Junction "+std::to_string(node);
-                    if (!ImGui::TreeNode(nodeLabel.c_str())) continue;
-                    for (const auto& [key,lane] : roads)
+                    if (roads.size() < 2)
+                        continue;
+                    const auto nodeLabel = "Junction " + std::to_string(node);
+                    if (!ImGui::TreeNode(nodeLabel.c_str()))
+                        continue;
+                    for (const auto& [key, lane]: roads)
                     {
-                        const auto label="Road "+std::to_string(key.first)+
-                            (key.second==LaneDirection::Forward ? " (forward)" : " (backward)");
-                        int priority=static_cast<int>(vehicles.approachPriority(node,lane));
-                        if (ImGui::Combo(label.c_str(),&priority,"Yield\0Normal\0Priority\0"))
-                            vehicles.setApproachPriority(node,lane,static_cast<ApproachPriority>(priority));
+                        const auto label = "Road " + std::to_string(key.first) + (key.second == LaneDirection::Forward ? " (forward)" : " (backward)");
+                        int priority     = static_cast<int>(vehicles.approachPriority(node, lane));
+                        if (ImGui::Combo(label.c_str(), &priority, "Yield\0Normal\0Priority\0"))
+                            vehicles.setApproachPriority(node, lane, static_cast<ApproachPriority>(priority));
                     }
                     ImGui::TreePop();
                 }
             }
-            ImGui::Checkbox("Show traffic control markers",&m_showTrafficControls);
-            bool gaps=vehicles.gapAcceptanceEnabled();
-            if (ImGui::Checkbox("Predictive gap acceptance",&gaps)) vehicles.setGapAcceptanceEnabled(gaps);
-            ImGui::Text("Gap opportunities: %zu | Waiting at STOP: %zu | Signal held: %zu",
-                vehicles.junctionGapOpportunityCount(),vehicles.junctionStopWaitingCount(),vehicles.junctionSignalWaitingCount());
+            ImGui::Checkbox("Show traffic control markers", &m_showTrafficControls);
+            bool gaps = vehicles.gapAcceptanceEnabled();
+            if (ImGui::Checkbox("Predictive gap acceptance", &gaps))
+                vehicles.setGapAcceptanceEnabled(gaps);
+            ImGui::Text("Gap opportunities: %zu | Waiting at STOP: %zu | Signal held: %zu", vehicles.junctionGapOpportunityCount(), vehicles.junctionStopWaitingCount(), vehicles.junctionSignalWaitingCount());
             if (ImGui::CollapsingHeader("Traffic controls (signals / signs)"))
             {
                 ImGui::TextWrapped("Select a junction and configure its incoming approaches. Signals override signs. Existing committed movements always clear safely.");
-                if (ImGui::Button("Reset all traffic controls")) vehicles.resetTrafficControls();
-                std::map<NodeId,std::map<std::pair<SegmentId,LaneDirection>,LaneId>> controls;
-                for (const auto& link : network.connections())
-                    controls[link.nodeId].try_emplace(std::pair{link.id.from.segmentId,link.id.from.direction},link.id.from);
-                for (const auto& [node,roads] : controls)
+                if (ImGui::Button("Reset all traffic controls"))
+                    vehicles.resetTrafficControls();
+                std::map<NodeId, std::map<std::pair<SegmentId, LaneDirection>, LaneId>> controls;
+                for (const auto& link: network.connections())
+                    controls[link.nodeId].try_emplace(std::pair{link.id.from.segmentId, link.id.from.direction}, link.id.from);
+                for (const auto& [node, roads]: controls)
                 {
-                    if (roads.size()<2) continue;
-                    const auto title="Controls - Junction "+std::to_string(node);
-                    if (!ImGui::TreeNode(title.c_str())) continue;
-                    bool enabled=vehicles.signalEnabled(node);
-                    if (ImGui::Checkbox("Traffic lights",&enabled)) vehicles.setSignalEnabled(node,enabled);
+                    if (roads.size() < 2)
+                        continue;
+                    const auto title = "Controls - Junction " + std::to_string(node);
+                    if (!ImGui::TreeNode(title.c_str()))
+                        continue;
+                    bool enabled = vehicles.signalEnabled(node);
+                    if (ImGui::Checkbox("Traffic lights", &enabled))
+                        vehicles.setSignalEnabled(node, enabled);
                     if (enabled)
                     {
-                        auto p=vehicles.signalPlan(node);
-                        bool changed=ImGui::SliderFloat("Green A (s)",&p.greenA,5.0f,90.0f,"%.1f");
-                        changed|=ImGui::SliderFloat("Green B (s)",&p.greenB,5.0f,90.0f,"%.1f");
-                        changed|=ImGui::SliderFloat("Yellow (s)",&p.yellow,2.0f,10.0f,"%.1f");
-                        changed|=ImGui::SliderFloat("All red (s)",&p.allRed,1.0f,10.0f,"%.1f");
-                        if (changed) vehicles.setSignalPlan(node,p);
+                        auto p       = vehicles.signalPlan(node);
+                        bool changed = ImGui::SliderFloat("Green A (s)", &p.greenA, 5.0f, 90.0f, "%.1f");
+                        changed |= ImGui::SliderFloat("Green B (s)", &p.greenB, 5.0f, 90.0f, "%.1f");
+                        changed |= ImGui::SliderFloat("Yellow (s)", &p.yellow, 2.0f, 10.0f, "%.1f");
+                        changed |= ImGui::SliderFloat("All red (s)", &p.allRed, 1.0f, 10.0f, "%.1f");
+                        if (changed)
+                            vehicles.setSignalPlan(node, p);
                     }
-                    for (const auto& [key,id] : roads)
+                    for (const auto& [key, id]: roads)
                     {
-                        const auto* lane=network.getLane(id);
-                        if (!lane) continue;
-                        const auto label="Road "+std::to_string(key.first)+(key.second==LaneDirection::Forward?" (forward)":" (backward)");
+                        const auto* lane = network.getLane(id);
+                        if (!lane)
+                            continue;
+                        const auto label = "Road " + std::to_string(key.first) + (key.second == LaneDirection::Forward ? " (forward)" : " (backward)");
                         ImGui::PushID(label.c_str());
                         ImGui::TextUnformatted(label.c_str());
                         if (enabled)
                         {
-                            int group=vehicles.signalGroup(node,*lane);
-                            if (ImGui::Combo("Phase group",&group,"A\0B\0")) vehicles.setSignalGroup(node,id,group);
-                            const auto state=vehicles.signalState(node,*lane);
-                            const char* aspect=state.aspect==JunctionSignal::Green?"GREEN":state.aspect==JunctionSignal::Yellow?"YELLOW":"RED";
-                            const ImVec4 color=state.aspect==JunctionSignal::Green?ImVec4(0.25f,0.9f,0.35f,1):state.aspect==JunctionSignal::Yellow?ImVec4(1,0.8f,0.15f,1):ImVec4(1,0.25f,0.25f,1);
-                            ImGui::TextColored(color,"%s | %.1f s",aspect,state.remaining);
+                            int group = vehicles.signalGroup(node, *lane);
+                            if (ImGui::Combo("Phase group", &group, "A\0B\0"))
+                                vehicles.setSignalGroup(node, id, group);
+                            const auto state   = vehicles.signalState(node, *lane);
+                            const char* aspect = state.aspect == JunctionSignal::Green ? "GREEN" : state.aspect == JunctionSignal::Yellow ? "YELLOW" : "RED";
+                            const ImVec4 color = state.aspect == JunctionSignal::Green ? ImVec4(0.25f, 0.9f, 0.35f, 1) : state.aspect == JunctionSignal::Yellow ? ImVec4(1, 0.8f, 0.15f, 1) : ImVec4(1, 0.25f, 0.25f, 1);
+                            ImGui::TextColored(color, "%s | %.1f s", aspect, state.remaining);
                         }
                         else
                         {
-                            int sign=static_cast<int>(vehicles.approachSign(node,id));
-                            if (ImGui::Combo("Sign",&sign,"None\0Yield\0Stop\0")) vehicles.setApproachSign(node,id,static_cast<JunctionSign>(sign));
+                            int sign = static_cast<int>(vehicles.approachSign(node, id));
+                            if (ImGui::Combo("Sign", &sign, "None\0Yield\0Stop\0"))
+                                vehicles.setApproachSign(node, id, static_cast<JunctionSign>(sign));
                         }
                         ImGui::PopID();
                     }
@@ -260,7 +274,7 @@ namespace ts
                     ++stoppedInside;
             ImGui::Text("Stopped inside junction: %zu", stoppedInside);
             bool mobil = vehicles.mobilEnabled();
-            if (ImGui::Checkbox("Enable MOBIL (student model)", &mobil))
+            if (ImGui::Checkbox("Enable MOBIL", &mobil))
                 vehicles.setMobilEnabled(mobil);
             if (ImGui::Button("Request test lane change"))
                 vehicles.requestTestLaneChange();
@@ -361,7 +375,7 @@ namespace ts
         }
 
     private:
-        bool m_showTrafficControls=true;
+        bool m_showTrafficControls = true;
         std::optional<TrafficEndpoint> m_hover;
     };
 }

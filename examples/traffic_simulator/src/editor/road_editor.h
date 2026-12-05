@@ -25,6 +25,18 @@ namespace ts
         void render(aiko::RenderContext& ctx, const RoadNetwork& network, const RoadLayout& layout);
         void renderGrid(aiko::RenderContext& ctx) const;
         void renderImgui(RoadNetwork& network);
+        void setMode(RoadEditorMode mode)
+        {
+            m_settings.mode = mode;
+        }
+        void setScenarioSettings(const LaneConnectionSettings& c, float radius)
+        {
+            m_settings.laneConnectionSettings = c;
+            m_settings.junctionCornerRadius   = radius;
+            m_settings.gridExtent             = 150.0f;
+            m_settings.showLaneNetwork        = false;
+            m_settings.showLaneConnections    = false;
+        }
         const RoadEditorSettings& settings() const
         {
             return m_settings;

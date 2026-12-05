@@ -13,6 +13,7 @@ namespace ts
         LaneConnections,
         PlaceSpawner,
         PlaceReceiver,
+        SandboxTools,
     };
 
 }

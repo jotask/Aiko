@@ -1,0 +1,314 @@
+#pragma once
+#include "scenario_world.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <set>
+#include <system_error>
+#include <tuple>
+
+namespace ts
+{
+    // Versioned scenario definitions, not live vehicle save states. IDs are
+    // remapped on import; route graphs and reservation caches are rebuilt.
+    class ScenarioPersistence
+    {
+    public:
+        static bool save(const std::filesystem::path& file, const RoadNetwork& roads, const TrafficManager& traffic, const LaneNetwork& lanes, const TrafficDemandSystem& demand, const VehicleSystem& vehicles, const LaneConnectionSettings& c, std::string& error)
+        {
+            if (file.empty())
+            {
+                error = "Empty scenario path";
+                return false;
+            }
+            for (const auto& r: demand.receivers())
+                if (!lanes.getLane(r.endpoint.lane))
+                {
+                    error = "Remove or relocate invalid receivers before saving";
+                    return false;
+                }
+            for (const auto& s: demand.spawners())
+            {
+                if (!lanes.getLane(s.endpoint.lane))
+                {
+                    error = "Remove or relocate invalid spawners before saving";
+                    return false;
+                }
+                if (s.destination && std::none_of(demand.receivers().begin(), demand.receivers().end(), [&](const auto& r) { return r.endpoint.id == s.destination; }))
+                {
+                    error = "Spawner destination is missing; reassign before saving";
+                    return false;
+                }
+            }
+            auto temp = file;
+            temp += ".tmp";
+            // Avoid truncating an existing file or another writer's temporary file.
+            std::error_code ec;
+            if (std::filesystem::exists(temp, ec) || ec)
+            {
+                error = "Temporary scenario file exists or is inaccessible";
+                return false;
+            }
+            std::ofstream out(temp);
+            if (!out)
+            {
+                error = "Cannot open temporary scenario file";
+                return false;
+            }
+            out << std::setprecision(std::numeric_limits<float>::max_digits10);
+            out << "AIKO_TRAFFIC_SCENARIO 1\nSETTINGS " << roads.junctionCornerRadius() << ' ' << c.allowStraight << ' ' << c.allowLeftTurns << ' ' << c.allowRightTurns << ' ' << c.allowUTurns << ' ' << c.validateJunctionContainment << ' ' << c.straightAngleThreshold << ' ' << c.uTurnAngleThreshold << ' ' << c.handleScale << ' ' << c.sampleSpacing << ' ' << c.minimumSamples << ' ' << c.maximumSamples << ' ' << vehicles.mobilEnabled() << ' ' << vehicles.predictiveApproachEnabled() << ' ' << vehicles.rightOfWayEnabled() << ' ' << vehicles.gapAcceptanceEnabled() << '\n';
+            out << "NODES " << roads.nodes().size() << '\n';
+            for (const auto& n: roads.nodes())
+                out << n.id << ' ' << n.position.x << ' ' << n.position.y << '\n';
+            out << "ROADS " << roads.segments().size() << '\n';
+            for (const auto& s: roads.segments())
+                out << s.id << ' ' << s.startId << ' ' << s.endId << ' ' << s.profile.forwardLaneCount << ' ' << s.profile.backwardLaneCount << ' ' << s.profile.laneWidth << ' ' << s.profile.shoulderWidth << ' ' << s.profile.speedLimitKmh << ' ' << static_cast<int>(s.curve.type) << ' ' << s.curve.startControlOffset.x << ' ' << s.curve.startControlOffset.y << ' ' << s.curve.endControlOffset.x << ' ' << s.curve.endControlOffset.y << '\n';
+            const auto writeLane = [&](const LaneId& l) { out << l.segmentId << ' ' << static_cast<int>(l.direction) << ' ' << l.index << ' '; };
+            out << "POLICIES " << traffic.junctions().size() << '\n';
+            for (const auto& j: traffic.junctions())
+            {
+                out << j.nodeId << ' ' << j.automatic << ' ' << j.enabledOverrides.size() << ' ' << j.disabledOverrides.size() << '\n';
+                for (const auto* defs: {&j.enabledOverrides, &j.disabledOverrides})
+                    for (const auto& d: *defs)
+                    {
+                        writeLane(d.id.from);
+                        writeLane(d.id.to);
+                        out << '\n';
+                    }
+            }
+            out << "RECEIVERS " << demand.receivers().size() << '\n';
+            for (const auto& r: demand.receivers())
+            {
+                out << r.endpoint.id << ' ';
+                writeLane(r.endpoint.lane);
+                out << r.endpoint.fraction << ' ' << r.endpoint.enabled << '\n';
+            }
+            out << "SPAWNERS " << demand.spawners().size() << '\n';
+            for (const auto& s: demand.spawners())
+            {
+                writeLane(s.endpoint.lane);
+                out << s.endpoint.fraction << ' ' << s.endpoint.enabled << ' ' << s.interval << ' ' << s.speedKmh << ' ' << s.destination << ' ' << static_cast<int>(s.vehicleType) << ' ' << static_cast<int>(s.driverStyle) << '\n';
+            }
+            std::set<NodeId> signals;
+            std::map<std::tuple<NodeId, SegmentId, LaneDirection>, const Lane*> approaches;
+            for (const auto& link: lanes.connections())
+            {
+                if (const auto* lane = lanes.getLane(link.id.from))
+                    approaches.try_emplace({link.nodeId, lane->id.segmentId, lane->id.direction}, lane);
+                if (vehicles.signalEnabled(link.nodeId))
+                    signals.insert(link.nodeId);
+            }
+            out << "SIGNALS " << signals.size() << '\n';
+            for (auto node: signals)
+            {
+                const auto p = vehicles.signalPlan(node);
+                out << node << ' ' << p.greenA << ' ' << p.greenB << ' ' << p.yellow << ' ' << p.allRed << '\n';
+            }
+            out << "APPROACHES " << approaches.size() << '\n';
+            for (const auto& [key, lane]: approaches)
+            {
+                const auto node = std::get<0>(key);
+                out << node << ' ';
+                writeLane(lane->id);
+                out << static_cast<int>(vehicles.approachSign(node, lane->id)) << ' ' << static_cast<int>(vehicles.approachPriority(node, lane->id)) << ' ' << vehicles.signalGroup(node, *lane) << '\n';
+            }
+            out << "END\n";
+            out.close();
+            if (!out)
+            {
+                std::filesystem::remove(temp, ec);
+                error = "Scenario write failed";
+                return false;
+            }
+            std::filesystem::rename(temp, file, ec);
+            if (ec)
+            {
+                std::error_code ignored;
+                std::filesystem::remove(temp, ignored);
+                error = "Scenario rename failed: " + ec.message();
+                return false;
+            }
+            return true;
+        }
+
+        static bool load(const std::filesystem::path& file, ScenarioWorld& w, std::string& error)
+        {
+            std::ifstream in(file);
+            const auto fail = [&](const char* reason)
+            {
+                error = reason;
+                return false;
+            };
+            const auto finite = [](float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; };
+            std::string tag;
+            int version        = 0;
+            std::size_t n      = 0;
+            const auto section = [&](const char* name, std::size_t maximum) { return bool(in >> tag >> n) && tag == name && n <= maximum; };
+            if (!(in >> tag >> version) || tag != "AIKO_TRAFFIC_SCENARIO" || version != 1)
+                return fail("Unsupported or unreadable scenario");
+            float radius = 0;
+            bool mobil = false, predict = false, row = false, gap = false;
+            auto& c = w.connectionSettings;
+            if (!(in >> tag >> radius >> c.allowStraight >> c.allowLeftTurns >> c.allowRightTurns >> c.allowUTurns >> c.validateJunctionContainment >> c.straightAngleThreshold >> c.uTurnAngleThreshold >> c.handleScale >> c.sampleSpacing >> c.minimumSamples >> c.maximumSamples >> mobil >> predict >> row >> gap) || tag != "SETTINGS" || !finite(radius, 0, 50) || !finite(c.straightAngleThreshold, 0, 90) || !finite(c.uTurnAngleThreshold, 90, 180) || !finite(c.handleScale, 0.1f, 4) || !finite(c.sampleSpacing, 0.05f, 2) || c.minimumSamples < 2 || c.maximumSamples < c.minimumSamples || c.maximumSamples > 512)
+                return fail("Invalid scenario settings");
+            if (radius != w.roads.junctionCornerRadius() && !w.roads.setJunctionCornerRadius(radius))
+                return fail("Corner radius rejected");
+            std::map<NodeId, NodeId> nodes;
+            std::map<SegmentId, SegmentId> segments;
+            if (!section("NODES", 2000))
+                return fail("Invalid node section");
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                NodeId old;
+                float x, y;
+                if (!(in >> old >> x >> y) || !old || nodes.contains(old) || !finite(x, -100000, 100000) || !finite(y, -100000, 100000))
+                    return fail("Invalid node");
+                const auto id = w.roads.addNode({x, y});
+                if (id == InvalidNodeId)
+                    return fail("Node rejected");
+                nodes.emplace(old, id);
+            }
+            if (!section("ROADS", 4000))
+                return fail("Invalid road section");
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                SegmentId old;
+                NodeId a, b;
+                RoadProfile p{};
+                RoadCurve curve{};
+                int type;
+                if (!(in >> old >> a >> b >> p.forwardLaneCount >> p.backwardLaneCount >> p.laneWidth >> p.shoulderWidth >> p.speedLimitKmh >> type >> curve.startControlOffset.x >> curve.startControlOffset.y >> curve.endControlOffset.x >> curve.endControlOffset.y) || !old || segments.contains(old) || !nodes.contains(a) || !nodes.contains(b) || a == b || p.forwardLaneCount > 8 || p.backwardLaneCount > 8 || !p.isValid() || !finite(p.laneWidth, 0.5f, 20) || !finite(p.shoulderWidth, 0, 10) || type < 0 || type > 1 || !finite(curve.startControlOffset.x, -100000, 100000) || !finite(curve.startControlOffset.y, -100000, 100000) || !finite(curve.endControlOffset.x, -100000, 100000) || !finite(curve.endControlOffset.y, -100000, 100000))
+                    return fail("Invalid road record");
+                curve.type    = static_cast<RoadCurveType>(type);
+                const auto id = w.roads.addSegment(nodes.at(a), nodes.at(b), p, curve);
+                if (id == InvalidSegmentId)
+                    return fail("Road geometry rejected");
+                segments.emplace(old, id);
+            }
+            const auto readLane = [&](LaneId& lane)
+            {
+                SegmentId old;
+                int dir;
+                std::uint32_t index;
+                if (!(in >> old >> dir >> index) || !segments.contains(old) || dir < 0 || dir > 1)
+                    return false;
+                lane          = {segments.at(old), static_cast<LaneDirection>(dir), index};
+                const auto* s = w.roads.getSegment(lane.segmentId);
+                return s && index < (dir == 0 ? s->profile.forwardLaneCount : s->profile.backwardLaneCount);
+            };
+            const auto atNode = [&](const LaneId& l, NodeId node, bool incoming)
+            {
+                const auto* s = w.roads.getSegment(l.segmentId);
+                if (!s)
+                    return false;
+                const bool backward = l.direction == LaneDirection::Backward;
+                return node == (incoming ? (backward ? s->startId : s->endId) : (backward ? s->endId : s->startId));
+            };
+            std::vector<JunctionConnections> policies;
+            std::set<NodeId> seen;
+            if (!section("POLICIES", 2000))
+                return fail("Invalid policy section");
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                NodeId node;
+                JunctionConnections j{};
+                std::size_t a, b;
+                if (!(in >> node >> j.automatic >> a >> b) || !nodes.contains(node) || !seen.insert(node).second || a > 4096 || b > 4096)
+                    return fail("Invalid junction policy");
+                j.nodeId = nodes.at(node);
+                for (std::size_t k = 0; k < a + b; ++k)
+                {
+                    LaneConnectionId id{};
+                    if (!readLane(id.from) || !readLane(id.to) || !atNode(id.from, j.nodeId, true) || !atNode(id.to, j.nodeId, false) || id.from == id.to)
+                        return fail("Invalid connection override");
+                    auto& defs = k < a ? j.enabledOverrides : j.disabledOverrides;
+                    if (std::any_of(defs.begin(), defs.end(), [&](const auto& d) { return d.id == id; }))
+                        return fail("Duplicate connection override");
+                    if (k >= a && std::any_of(j.enabledOverrides.begin(), j.enabledOverrides.end(), [&](const auto& d) { return d.id == id; }))
+                        return fail("Contradictory connection override");
+                    defs.push_back({id});
+                }
+                policies.push_back(std::move(j));
+            }
+            w.traffic.restoreScenarioPolicies(std::move(policies));
+            w.rebuild();
+            std::map<TrafficEndpointId, TrafficEndpointId> receivers;
+            if (!section("RECEIVERS", 10000))
+                return fail("Invalid receiver section");
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                TrafficEndpointId old;
+                LaneId lane;
+                float fraction;
+                bool enabled;
+                if (!(in >> old) || !old || receivers.contains(old) || !readLane(lane) || !w.lanes.getLane(lane) || !(in >> fraction >> enabled) || !finite(fraction, 0, 1))
+                    return fail("Invalid receiver");
+                w.demand.addReceiver(lane, fraction);
+                auto& r            = w.demand.receivers().back();
+                r.endpoint.enabled = enabled;
+                receivers.emplace(old, r.endpoint.id);
+            }
+            if (!section("SPAWNERS", 10000))
+                return fail("Invalid spawner section");
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                LaneId lane;
+                float fraction, interval, speed;
+                bool enabled;
+                TrafficEndpointId dest;
+                int type, style;
+                if (!readLane(lane) || !w.lanes.getLane(lane) || !(in >> fraction >> enabled >> interval >> speed >> dest >> type >> style) || !finite(fraction, 0, 1) || !finite(interval, 0.1f, 3600) || !finite(speed, 5, 130) || (dest != 0 && !receivers.contains(dest)) || type < 0 || type > 2 || style < 0 || style > 2)
+                    return fail("Invalid spawner");
+                w.demand.addSpawner(lane, fraction);
+                auto& s            = w.demand.spawners().back();
+                s.endpoint.enabled = enabled;
+                s.interval         = interval;
+                s.speedKmh         = speed;
+                s.destination      = dest ? receivers.at(dest) : 0;
+                s.vehicleType      = static_cast<VehicleType>(type);
+                s.driverStyle      = static_cast<DriverStyle>(style);
+            }
+            seen.clear();
+            if (!section("SIGNALS", 2000))
+                return fail("Invalid signal section");
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                NodeId old;
+                JunctionSignalPlan p{};
+                if (!(in >> old >> p.greenA >> p.greenB >> p.yellow >> p.allRed) || !nodes.contains(old) || !seen.insert(old).second || !JunctionTrafficRules::valid(p))
+                    return fail("Invalid signal");
+                const auto node = nodes.at(old);
+                if (std::none_of(w.lanes.connections().begin(), w.lanes.connections().end(), [&](const auto& link) { return link.nodeId == node; }))
+                    return fail("Signal has no junction");
+                w.vehicles.setSignalEnabled(node, true);
+                w.vehicles.setSignalPlan(node, p);
+            }
+            if (!section("APPROACHES", 32000))
+                return fail("Invalid approach section");
+            std::set<std::tuple<NodeId, SegmentId, LaneDirection>> seenApproaches;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                NodeId old;
+                LaneId lane;
+                int sign, priority, group;
+                if (!(in >> old) || !nodes.contains(old) || !readLane(lane) || !w.lanes.getLane(lane) || !(in >> sign >> priority >> group) || sign < 0 || sign > 2 || priority < 0 || priority > 2 || group < 0 || group > 1)
+                    return fail("Invalid approach control");
+                const auto node = nodes.at(old);
+                if (!atNode(lane, node, true) || !seenApproaches.insert({node, lane.segmentId, lane.direction}).second)
+                    return fail("Duplicate or invalid approach");
+                w.vehicles.setApproachSign(node, lane, static_cast<JunctionSign>(sign));
+                w.vehicles.setApproachPriority(node, lane, static_cast<ApproachPriority>(priority));
+                w.vehicles.setSignalGroup(node, lane, group);
+            }
+            if (!(in >> tag) || tag != "END" || (in >> tag))
+                return fail("Invalid scenario terminator");
+            w.vehicles.setMobilEnabled(mobil);
+            w.vehicles.setPredictiveApproachEnabled(predict);
+            w.vehicles.setRightOfWayEnabled(row);
+            w.vehicles.setGapAcceptanceEnabled(gap);
+            return true;
+        }
+    };
+}
