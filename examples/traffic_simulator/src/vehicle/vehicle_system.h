@@ -3,6 +3,8 @@
 #include "driving_speed.h"
 #include "intelligent_driver_model.h"
 #include "junction_approach_model.h"
+#include "junction_right_of_way.h"
+#include "junction_traffic_rules.h"
 #include "junction_conflict_matrix.h"
 #include "mobil_model.h"
 #include "navigation/lane_sampler.h"
@@ -55,6 +57,84 @@ namespace ts
         {
             return m_maxConcurrentJunctionGrants;
         }
+        bool gapAcceptanceEnabled() const { return m_gapAcceptanceEnabled; }
+        void setGapAcceptanceEnabled(bool enabled) { m_gapAcceptanceEnabled=enabled; }
+        std::size_t junctionGapOpportunityCount() const { return m_gapOpportunityCount; }
+        std::size_t junctionStopWaitingCount() const { return m_stopWaitingCount; }
+        std::size_t junctionSignalWaitingCount() const { return m_signalWaitingCount; }
+        JunctionSign approachSign(NodeId node,const LaneId& from) const
+        {
+            const auto it=m_approachSigns.find({node,from.segmentId,from.direction});
+            return it==m_approachSigns.end() ? JunctionSign::None : it->second;
+        }
+        void setApproachSign(NodeId node,const LaneId& from,JunctionSign sign)
+        {
+            const auto key=std::tuple{node,from.segmentId,from.direction};
+            if (sign==JunctionSign::None) m_approachSigns.erase(key);
+            else m_approachSigns[key]=sign;
+            m_stopProgress.clear();
+        }
+        bool signalEnabled(NodeId node) const { return m_signals.contains(node); }
+        void setSignalEnabled(NodeId node,bool enabled)
+        {
+            if (enabled) m_signals.try_emplace(node);
+            else m_signals.erase(node);
+        }
+        JunctionSignalPlan signalPlan(NodeId node) const
+        {
+            const auto it=m_signals.find(node);
+            return it==m_signals.end() ? JunctionSignalPlan{} : it->second.plan;
+        }
+        void setSignalPlan(NodeId node,const JunctionSignalPlan& plan)
+        {
+            if (auto it=m_signals.find(node); it!=m_signals.end() && JunctionTrafficRules::valid(plan))
+            {
+                it->second.plan=plan;
+                it->second.elapsed=std::fmod(it->second.elapsed,JunctionTrafficRules::cycleLength(plan));
+            }
+        }
+        int signalGroup(NodeId node,const Lane& lane) const
+        {
+            const auto it=m_signalGroups.find({node,lane.id.segmentId,lane.id.direction});
+            if (it!=m_signalGroups.end()) return it->second;
+            if (lane.samples.empty()) return 0;
+            const auto& t=lane.samples.back().tangent;
+            return std::abs(t.x)>=std::abs(t.y) ? 0 : 1;
+        }
+        void setSignalGroup(NodeId node,const LaneId& from,int group)
+        {
+            if (group==0 || group==1) m_signalGroups[{node,from.segmentId,from.direction}]=group;
+        }
+        JunctionSignalState signalState(NodeId node,const Lane& lane) const
+        {
+            const auto it=m_signals.find(node);
+            if (it==m_signals.end()) return {JunctionSignal::Green,JunctionTrafficRules::Unknown,0.0f};
+            return JunctionTrafficRules::signal(it->second.plan,it->second.elapsed,signalGroup(node,lane));
+        }
+        void resetTrafficControls()
+        {
+            m_approachSigns.clear(); m_signalGroups.clear(); m_signals.clear();
+            m_stopProgress.clear(); m_yellowCommitments.clear();
+        }
+        bool rightOfWayEnabled() const { return m_rightOfWayEnabled; }
+        void setRightOfWayEnabled(bool enabled)
+        {
+            if (m_rightOfWayEnabled != enabled) m_priorityWaiting.clear();
+            m_rightOfWayEnabled = enabled;
+        }
+        ApproachPriority approachPriority(NodeId node, const LaneId& from) const
+        {
+            const auto it=m_approachPriorities.find({node,from.segmentId,from.direction});
+            return it == m_approachPriorities.end() ? ApproachPriority::Normal : it->second;
+        }
+        void setApproachPriority(NodeId node, const LaneId& from, ApproachPriority priority)
+        {
+            const auto id=std::tuple{node,from.segmentId,from.direction};
+            if (priority == ApproachPriority::Normal) m_approachPriorities.erase(id);
+            else m_approachPriorities[id]=priority;
+        }
+        void resetApproachPriorities() { m_approachPriorities.clear(); }
+        std::size_t junctionPrecedenceWaitingCount() const { return m_junctionPrecedenceWaitingCount; }
         bool predictiveApproachEnabled() const
         {
             return m_predictiveApproachEnabled;
@@ -105,6 +185,10 @@ namespace ts
             m_vehicles.clear();
             m_reservations.clear();
             m_clearanceForecasts.clear();
+            m_priorityWaiting.clear();
+            m_stopProgress.clear(); m_yellowCommitments.clear();
+            m_gapOpportunityCount=m_stopWaitingCount=m_signalWaitingCount=0;
+            m_junctionPrecedenceWaitingCount = 0;
             m_junctionPacedCount = m_junctionBlockedExitCount = m_junctionWaitingCount = 0;
         }
 
@@ -114,6 +198,27 @@ namespace ts
         void networkChanged(const LaneNetwork& previous, const LaneNetwork& next, const LaneGraph& graph, ReceiverLookup&& receiverLookup)
         {
             m_laneChangeGraph = graph;
+            m_stopProgress.clear(); m_yellowCommitments.clear();
+            const auto removedApproach=[&](const auto& entry)
+            {
+                return std::none_of(next.connections().begin(),next.connections().end(),[&](const auto& link)
+                { return entry.first==std::tuple{link.nodeId,link.id.from.segmentId,link.id.from.direction}; });
+            };
+            std::erase_if(m_approachSigns,removedApproach);
+            std::erase_if(m_signalGroups,removedApproach);
+            std::erase_if(m_signals,[&](const auto& entry)
+            { return std::none_of(next.connections().begin(),next.connections().end(),[&](const auto& link)
+                { return link.nodeId==entry.first; }); });
+            m_priorityWaiting.clear();
+            // Keep surviving configured approaches. Removed/split approaches
+            // need to be configured again; no scenario persistence yet.
+            std::erase_if(m_approachPriorities,[&](const auto& entry)
+            {
+                return std::none_of(next.connections().begin(),next.connections().end(),[&](const LaneConnection& link)
+                {
+                    return entry.first == std::tuple{link.nodeId,link.id.from.segmentId,link.id.from.direction};
+                });
+            });
             float maxLength = 0.0f, maxWidth = 0.0f;
             for (const auto type: {VehicleType::Car, VehicleType::Van, VehicleType::LightTruck})
             {
@@ -329,7 +434,7 @@ namespace ts
         template<class Arrival>
         void update(float dt, const LaneNetwork& network, Arrival&& arrival)
         {
-            if (m_vehicles.empty() || !std::isfinite(dt) || dt <= 0.0f)
+            if (!std::isfinite(dt) || dt <= 0.0f || (m_vehicles.empty() && m_signals.empty()))
                 return;
             // Fixed upper bound on the integration interval, including time scaling.
             dt               = std::min(dt, 0.5f);
@@ -691,17 +796,18 @@ namespace ts
             return found ? seconds : JunctionApproachModel::Unknown;
         }
 
-        Reservations reserveJunctions(const LaneNetwork& network, const Occupancy& occupancy)
+        Reservations reserveJunctions(const LaneNetwork& network, const Occupancy& occupancy,float dt)
         {
             Reservations result;
             m_junctionBlockedExitCount = 0;
             m_junctionWaitingCount     = 0;
-            struct Request
-            {
-                NodeId node;
-                JunctionGrant grant;
-                float distance;
-            };
+            m_junctionPrecedenceWaitingCount = 0;
+            ++m_priorityTick;
+            std::map<VehicleId,PriorityWait> currentWaiting;
+            std::map<VehicleId,StopRecord> currentStops;
+            std::map<VehicleId,LaneConnectionId> currentYellow;
+            m_gapOpportunityCount=m_stopWaitingCount=m_signalWaitingCount=0;
+            struct Request { NodeId node; JunctionGrant grant; float distance; RightOfWayRequest priority; };
             std::vector<Request> requests;
             const auto protect = [&](NodeId node, const LaneConnectionId& movement, VehicleId id)
             {
@@ -772,8 +878,42 @@ namespace ts
                 }
                 if (distance > horizon)
                     continue;
-                if (firstAhead(occupancy, laneKey(lane->id), v.distance, v.id))
-                    continue;
+                if (firstAhead(occupancy,laneKey(lane->id),v.distance,v.id)) continue;
+                // Signals take precedence over static signs. Vehicles with a
+                // committed nose were protected above and never revoked here.
+                const auto input=approachInput(v,*lane,network);
+                const bool signalled=signalEnabled(link->nodeId);
+                const auto sign=signalled ? JunctionSign::None : approachSign(link->nodeId,lane->id);
+                if (sign==JunctionSign::Stop)
+                {
+                    JunctionStopProgress progress{};
+                    if (const auto it=m_stopProgress.find(v.id); it!=m_stopProgress.end() && it->second.movement==link->id)
+                        progress=it->second.progress;
+                    // IDM stops at its minimum gap from a virtual leader.
+                    // Accept that position rather than requiring exact zero gap.
+                    progress=JunctionTrafficRules::updateStop(progress,v.speed,input.stopDistance,
+                        std::max(0.5f,v.driver.minimumGap+0.5f),dt);
+                    currentStops.emplace(v.id,StopRecord{link->id,progress});
+                    if (!progress.satisfied) { ++m_stopWaitingCount; continue; }
+                }
+                if (signalled)
+                {
+                    const auto state=signalState(link->nodeId,*lane);
+                    const bool existing=hasGrant(m_reservations,link->nodeId,link->id,v.id);
+                    const auto old=m_yellowCommitments.find(v.id);
+                    const bool committed=existing && old!=m_yellowCommitments.end() && old->second==link->id;
+                    const bool greenEntry=JunctionTrafficRules::mayStartGreen(state,JunctionApproachModel::arrivalTime(input));
+                    const bool dilemma=existing && state.aspect!=JunctionSignal::Red && !greenEntry &&
+                        JunctionTrafficRules::cannotStopComfortably(v.speed,input.stopDistance,v.driver.comfortableBraking);
+                    // Do not create a new yellow/red grant. Preserve a vehicle
+                    // committed during yellow until it enters or loses eligibility.
+                    if (committed || dilemma) currentYellow.emplace(v.id,link->id);
+                    else if (!greenEntry)
+                    {
+                        ++m_signalWaitingCount;
+                        continue;
+                    }
+                }
                 if (const auto* ahead = firstAhead(occupancy, laneKey(next->id), 0.0f, v.id))
                 {
                     const float required = (v.length + ahead->length) * 0.5f + std::max(v.driver.minimumGap, ahead->driver.minimumGap);
@@ -783,28 +923,96 @@ namespace ts
                         continue;
                     }
                 }
-                requests.push_back({link->nodeId, {link->id, v.id}, distance});
+                RightOfWayRequest priority{};
+                if (m_rightOfWayEnabled)
+                {
+                    priority.priority=signalled ? ApproachPriority::Normal : approachPriority(link->nodeId,lane->id);
+                    if (sign!=JunctionSign::None) priority.priority=ApproachPriority::Yield;
+                    priority.stopControlled=sign==JunctionSign::Stop;
+                    switch (link->turnType)
+                    {
+                        case LaneTurnType::Left: priority.turn=RightOfWayTurn::Left; break;
+                        case LaneTurnType::Right: priority.turn=RightOfWayTurn::Right; break;
+                        case LaneTurnType::UTurn: priority.turn=RightOfWayTurn::UTurn; break;
+                        default: break;
+                    }
+                    if (!lane->samples.empty())
+                    {
+                        priority.headingX=lane->samples.back().tangent.x;
+                        priority.headingY=lane->samples.back().tangent.y;
+                    }
+                    priority.eta=m_predictiveApproachEnabled ? eta : JunctionApproachModel::arrivalTime(input);
+                    if (m_gapAcceptanceEnabled && std::isfinite(priority.eta))
+                    {
+                        // Estimate centre travel from front stop line until rear
+                        // clears the outgoing mouth. Include the whole movement.
+                        const float turnCap=link->turnType==LaneTurnType::Straight ? 50.0f/3.6f : 20.0f/3.6f;
+                        auto crossing=input;
+                        crossing.stopDistance=link->length+v.length+2.0f*StopLineMargin;
+                        crossing.desiredSpeed=std::min({input.desiredSpeed,lane->speedLimit,next->speedLimit,turnCap});
+                        crossing.speed=std::min(input.speed,crossing.desiredSpeed);
+                        const float duration=JunctionApproachModel::arrivalTime(crossing);
+                        if (std::isfinite(duration)) priority.clearAt=priority.eta+duration;
+                    }
+                    priority.vehicle=static_cast<std::uint64_t>(v.id);
+                    priority.waitingSince=m_priorityTick;
+                    const auto it=m_priorityWaiting.find(v.id);
+                    if (it!=m_priorityWaiting.end() && it->second.movement==link->id)
+                        priority.waitingSince=it->second.since;
+                    currentWaiting.emplace(v.id,PriorityWait{link->id,priority.waitingSince});
+                }
+                requests.push_back({link->nodeId,{link->id,v.id},distance,priority});
             }
-            std::sort(requests.begin(), requests.end(), [](const auto& a, const auto& b) { return std::tie(a.grant.vehicle, a.distance) < std::tie(b.grant.vehicle, b.distance); });
+            m_priorityWaiting.swap(currentWaiting);
+            m_stopProgress.swap(currentStops);
+            m_yellowCommitments.swap(currentYellow);
+            if (m_rightOfWayEnabled)
+            {
+                // Group by junction: pairwise tests never compare different nodes.
+                std::map<NodeId,std::vector<std::size_t>> groups;
+                for (std::size_t i=0; i<requests.size(); ++i) groups[requests[i].node].push_back(i);
+                std::vector<Request> ordered;
+                ordered.reserve(requests.size());
+                for (const auto& [node,indices] : groups)
+                {
+                    std::vector<RightOfWayRequest> candidates;
+                    candidates.reserve(indices.size());
+                    for (const auto i : indices) candidates.push_back(requests[i].priority);
+                    const auto order=RightOfWayModel::order(candidates,[&](std::size_t a,std::size_t b)
+                    {
+                        return m_conflictMatrix.conflicts(node,requests[indices[a]].grant.movement,
+                            requests[indices[b]].grant.movement);
+                    },m_gapAcceptanceEnabled && m_predictiveApproachEnabled,&m_gapOpportunityCount);
+                    for (const auto i : order) ordered.push_back(requests[indices[i]]);
+                }
+                requests.swap(ordered);
+            }
+            else
+            {
+                std::sort(requests.begin(),requests.end(),[](const auto& a,const auto& b)
+                {
+                    return std::tie(a.grant.vehicle,a.distance) < std::tie(b.grant.vehicle,b.distance);
+                });
+            }
             // Preserve eligible uncommitted grants unless now conflicting with
             // protected occupants (e.g. after network reconciliation).
             for (const auto& r: requests)
                 if (hasGrant(m_reservations, r.node, r.grant.movement, r.grant.vehicle) && compatible(r))
                     protect(r.node, r.grant.movement, r.grant.vehicle);
-            // Older denied requests block younger conflicting requests. This
-            // lets existing traffic drain rather than perpetually filling a gap.
+            // Earlier denied requests block later conflicting requests. Respect
+            // the precedence order without bypassing any protected occupancy.
             std::vector<Request> waiting;
             for (const auto& r: requests)
             {
                 if (hasGrant(result, r.node, r.grant.movement, r.grant.vehicle))
                     continue;
-                const bool olderWaiting = std::any_of(waiting.begin(), waiting.end(), [&](const Request& w) { return w.node == r.node && m_conflictMatrix.conflicts(r.node, w.grant.movement, r.grant.movement); });
-                if (!olderWaiting && compatible(r))
-                    protect(r.node, r.grant.movement, r.grant.vehicle);
+                const bool precedenceWaiting = std::any_of(waiting.begin(),waiting.end(), [&](const Request& w) { return w.node == r.node && m_conflictMatrix.conflicts(r.node, w.grant.movement, r.grant.movement); });
+                if (!precedenceWaiting && compatible(r)) protect(r.node,r.grant.movement,r.grant.vehicle);
                 else
                 {
                     waiting.push_back(r);
                     ++m_junctionWaitingCount;
+                    if (m_rightOfWayEnabled && precedenceWaiting) ++m_junctionPrecedenceWaitingCount;
                 }
             }
             return result;
@@ -890,7 +1098,19 @@ namespace ts
                         if (m_predictiveApproachEnabled && firstPart && !v.laneChange)
                         {
                             const auto* lane  = network.getLane(route.lanes[index]);
-                            const float clear = conflictingClearanceTime(link->nodeId, link->id, v.id);
+                            float clear=conflictingClearanceTime(link->nodeId,link->id,v.id);
+                            if (lane && signalEnabled(link->nodeId))
+                            {
+                                const auto state=signalState(link->nodeId,*lane);
+                                if (state.aspect!=JunctionSignal::Green && std::isfinite(state.untilGreen))
+                                    clear=std::isfinite(clear) ? std::max(clear,state.untilGreen) : state.untilGreen;
+                            }
+                            else if (lane && approachSign(link->nodeId,lane->id)==JunctionSign::Stop)
+                            {
+                                const auto stopped=m_stopProgress.find(v.id);
+                                if (stopped==m_stopProgress.end() || stopped->second.movement!=link->id || !stopped->second.progress.satisfied)
+                                    clear=JunctionApproachModel::Unknown;
+                            }
                             if (lane && std::isfinite(clear))
                             {
                                 const auto input  = approachInput(v, *lane, network);
@@ -993,7 +1213,12 @@ namespace ts
         {
             auto occupancy = makeOccupancy();
             startLaneChanges(dt, network, occupancy);
-            m_reservations = reserveJunctions(network, occupancy);
+            for (auto& [node,controller]:m_signals)
+            {
+                (void)node;
+                controller.elapsed=std::fmod(controller.elapsed+dt,JunctionTrafficRules::cycleLength(controller.plan));
+            }
+            m_reservations = reserveJunctions(network, occupancy,dt);
             updateClearanceForecasts(network);
             m_junctionPacedCount = 0;
             for (const auto& [node, grants]: m_reservations)
@@ -1063,8 +1288,26 @@ namespace ts
         bool m_lastTestAccepted              = false;
         std::uint64_t m_laneChangesStarted   = 0;
         std::uint64_t m_laneChangesCompleted = 0;
+        struct PriorityWait { LaneConnectionId movement; std::uint64_t since; };
+        std::map<VehicleId,PriorityWait> m_priorityWaiting;
+        std::map<std::tuple<NodeId,SegmentId,LaneDirection>,ApproachPriority> m_approachPriorities;
+        std::uint64_t m_priorityTick = 0;
+        std::size_t m_junctionPrecedenceWaitingCount = 0;
+        bool m_rightOfWayEnabled = true;
+        struct SignalController { JunctionSignalPlan plan{}; double elapsed=0.0; };
+        struct StopRecord { LaneConnectionId movement; JunctionStopProgress progress; };
+        using ApproachControlKey=std::tuple<NodeId,SegmentId,LaneDirection>;
+        std::map<NodeId,SignalController> m_signals;
+        std::map<ApproachControlKey,int> m_signalGroups;
+        std::map<ApproachControlKey,JunctionSign> m_approachSigns;
+        std::map<VehicleId,StopRecord> m_stopProgress;
+        std::map<VehicleId,LaneConnectionId> m_yellowCommitments;
+        bool m_gapAcceptanceEnabled=true;
+        std::size_t m_gapOpportunityCount=0;
+        std::size_t m_stopWaitingCount=0;
+        std::size_t m_signalWaitingCount=0;
         JunctionApproachParameters m_approachParameters{};
-        bool m_predictiveApproachEnabled = false;
+        bool m_predictiveApproachEnabled = true;
         ClearanceForecasts m_clearanceForecasts;
         std::size_t m_junctionPacedCount       = 0;
         std::size_t m_junctionBlockedExitCount = 0;

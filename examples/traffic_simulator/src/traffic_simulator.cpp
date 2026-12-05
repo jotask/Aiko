@@ -174,7 +174,7 @@ namespace ts
             });
             m_endpointMesh.render(renderer(), [&]()
             {
-                m_endpointEditor.render(renderer(), m_laneNetwork, m_demand, settings.mode);
+                m_endpointEditor.render(renderer(), m_laneNetwork, m_demand, settings.mode, m_vehicles);
             });
             m_endpointEditor.renderImgui(m_demand, m_vehicles, m_laneNetwork, m_simulationPaused, m_simulationSpeed, m_simulationClock);
         }
